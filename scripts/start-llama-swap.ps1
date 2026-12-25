@@ -14,6 +14,10 @@ $outLog = Join-Path $logDir 'llama-swap.out.log'
 $errLog = Join-Path $logDir 'llama-swap.err.log'
 $pidFile = Join-Path $logDir 'llama-swap.pid'
 
+if (-not (Test-Path $exe)) {
+    Write-Host "未检测到 llama-swap 底座，正在自动从本仓库 Release 安装并校验..." -ForegroundColor Yellow
+    & (Join-Path $PSScriptRoot 'install-llama-swap.ps1')
+}
 if (-not (Test-Path $exe)) { throw "未找到 llama-swap 可执行文件: $exe" }
 if (-not (Test-Path $cfg)) { throw "未找到配置文件: $cfg" }
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null

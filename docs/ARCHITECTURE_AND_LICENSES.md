@@ -10,9 +10,10 @@
 - **上游许可证**：**MIT License**（`Copyright (c) 2024 Benson Wong`）
 - **集成方式**：**进程级黑盒集成（HTTP 反向代理）**
 
-### 明确边界（零修改、零捆绑）
+### 明确边界（零修改源码 + 同源 Release 随仓再分发）
 1. **未修改 `llama-swap` 源码**：本项目未 fork `llama-swap`，也没有改动其任何 Go 或 Svelte 前端代码。
-2. **未随仓分发二进制**：`llama-swap` 可执行文件由用户自行从其官方 Releases 下载并放入 `bin/`（该目录已被 `.gitignore` 忽略）。
+2. **随仓再分发方式（保持 Git 仓库轻量）**：为避免把 49MB+ 的二进制长期塞入 Git 历史导致每次 `git clone` 膨胀，本项目在 **自身同源 GitHub Releases（`v0.2.0` 起）** 随仓再分发官方 `llama-swap` 压缩包与 `checksums.txt`，并在仓库内完整保留其 MIT 版权声明 [THIRD_PARTY_NOTICES/llama-swap-LICENSE.md](../THIRD_PARTY_NOTICES/llama-swap-LICENSE.md)。
+3. **自动安装与校验**：用户无需手动前往外部仓库下载，执行 `scripts/bootstrap.ps1` / `.sh` 或直接运行 `scripts/start-all.ps1` 时，会自动从本仓库 Release 拉取、校验 SHA256 并解压至 `bin/`（未命中对应平台资产时自动回退至上游官方 Release）。
 3. **仅通过公开 HTTP 接口与配置协同**：
    - 使用其 `capacity` 显存预算路由与 `/comfyui/` 防假忙路由（仅通过 YAML 配置文件驱动）；
    - 通过 HTTP 转发推理请求（`/v1/*`、`/comfyui/*`、`/upstream/*`）；

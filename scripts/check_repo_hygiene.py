@@ -41,7 +41,13 @@ CONTENT_RULES: list[tuple[str, re.Pattern[str], set[str]]] = [
     ("疑似 Google API Key", re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"), set()),
     ("本机敏感文件名 apikey.txt", re.compile(r"apikey\.txt", re.IGNORECASE), {".gitignore"}),
     ("本机私有配置引用", re.compile(r"basalt_config|SP Football Life|ComfyUI-Easy|ACE-Music-V1-Flash|VoiceboxModels", re.IGNORECASE), set()),
-    ("特定个人用户名痕迹", re.compile(r"qinxuedong", re.IGNORECASE), {"LICENSE", "README.md", "CONTRIBUTING.md"}),
+    ("特定个人用户名痕迹", re.compile(r"qinxuedong", re.IGNORECASE), {
+        "LICENSE",
+        "README.md",
+        "CONTRIBUTING.md",
+        "scripts/install-llama-swap.ps1",
+        "scripts/install-llama-swap.sh",
+    }),
 ]
 
 SELF_PATH = "scripts/check_repo_hygiene.py"
