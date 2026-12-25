@@ -252,6 +252,24 @@ def create_app(
         store.add_event("manual", f"已切换场景预设: {preset_name}")
         return JSONResponse({"ok": True, "priorities": updated})
 
+    @app.post("/api/gate/preset/{preset_name}/order")
+    async def gate_preset_order(preset_name: str, payload: dict[str, Any] = Body(...)) -> Response:
+        order = payload.get("order") or []
+        activate = bool(payload.get("activate", False))
+        if not isinstance(order, list):
+            return JSONResponse(status_code=400, content={"error": "order 必须是字符串数组"})
+        try:
+            updated = config.set_preset_order(preset_name, order, activate=activate, persist=True)
+        except KeyError as exc:
+            return JSONResponse(status_code=404, content={"error": str(exc)})
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"error": str(exc)})
+        if activate or updated.get("active_preset") == preset_name:
+            await scheduler.reapply_rules()
+        first_name = next(iter((updated.get("presets") or {}).get(preset_name, {}).get("agents") or {}), "-")
+        store.add_event("manual", f"已更新预设列排序: {preset_name}（首位 {first_name}）")
+        return JSONResponse({"ok": True, "priorities": updated})
+
     @app.post("/api/gate/jobs/{job_id}/boost")
     async def job_boost(job_id: str) -> Response:
         ok = await scheduler.boost_to_top(job_id)

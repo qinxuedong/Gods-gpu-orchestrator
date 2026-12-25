@@ -150,29 +150,84 @@ class GateConfig:
             return copy.deepcopy(pri)
 
     def delete_agent_rule(self, agent_id: str, persist: bool = True) -> dict[str, Any]:
-        """删除指定客户端优先级规则。"""
+        """删除指定客户端优先级规则（同步从所有场景预设中移除）。"""
         with self._lock:
+            target = agent_id.strip().lower()
             pri = copy.deepcopy(self.data.get("priorities", {}))
             agents = {str(k).strip().lower(): int(v) for k, v in (pri.get("agents") or {}).items()}
-            agents.pop(agent_id.strip().lower(), None)
+            agents.pop(target, None)
             pri["agents"] = agents
+            for preset in (pri.get("presets") or {}).values():
+                if isinstance(preset, dict) and isinstance(preset.get("agents"), dict):
+                    preset["agents"] = {
+                        str(k).strip().lower(): int(v)
+                        for k, v in preset["agents"].items()
+                        if str(k).strip().lower() != target
+                    }
+            self.data["priorities"] = pri
+            if persist:
+                self._save_base_priorities(pri)
+            return copy.deepcopy(pri)
+
+    def set_preset_order(
+        self,
+        preset_name: str,
+        ordered_agents: list[str],
+        *,
+        activate: bool = False,
+        persist: bool = True,
+    ) -> dict[str, Any]:
+        """按拖拽后的从上到下顺序生成严格递减权重并写入指定预设列。"""
+        with self._lock:
+            pri = copy.deepcopy(self.data.get("priorities", {}))
+            presets = pri.get("presets") or {}
+            if preset_name not in presets:
+                raise KeyError(f"未知场景预设: {preset_name}")
+            seen: set[str] = set()
+            names: list[str] = []
+            for raw in ordered_agents:
+                key = str(raw).strip().lower()
+                if key and key not in seen:
+                    seen.add(key)
+                    names.append(key)
+            if not names:
+                raise ValueError("排序列表不能为空")
+            default_p = int(pri.get("default_priority", 20))
+            top = max(150, default_p + len(names) - 1)
+            span = max(1, len(names) - 1)
+            ranked: dict[str, int] = {}
+            for i, name in enumerate(names):
+                ranked[name] = top if len(names) == 1 else int(top - round(i * (top - default_p) / span))
+            presets[preset_name]["agents"] = ranked
+            pri["presets"] = presets
+            if activate or pri.get("active_preset") == preset_name:
+                pri["active_preset"] = preset_name
+                pri["agents"] = copy.deepcopy(ranked)
             self.data["priorities"] = pri
             if persist:
                 self._save_base_priorities(pri)
             return copy.deepcopy(pri)
 
     def apply_preset(self, preset_name: str, persist: bool = True) -> dict[str, Any]:
-        """一键切换预设场景（如 coding / creative / audio）。"""
+        """一键切换预设场景（如 coding / creative / audio），防止前一预设的高权重泄漏覆盖新预设。"""
         with self._lock:
             pri = copy.deepcopy(self.data.get("priorities", {}))
             presets = pri.get("presets") or {}
             if preset_name not in presets:
                 raise KeyError(f"未知场景预设: {preset_name}")
-            preset_agents = presets[preset_name].get("agents") or {}
-            cur = {str(k).strip().lower(): int(v) for k, v in (pri.get("agents") or {}).items()}
-            for k, v in preset_agents.items():
-                cur[str(k).strip().lower()] = int(v)
-            pri["agents"] = cur
+            default_p = int(pri.get("default_priority", 20))
+            preset_agents = {
+                str(k).strip().lower(): int(v)
+                for k, v in (presets[preset_name].get("agents") or {}).items()
+                if str(k).strip()
+            }
+            all_keys = {str(k).strip().lower() for k in (pri.get("agents") or {}) if str(k).strip()}
+            for pv in presets.values():
+                if isinstance(pv, dict) and isinstance(pv.get("agents"), dict):
+                    all_keys.update(str(k).strip().lower() for k in pv["agents"] if str(k).strip())
+            all_keys.update(preset_agents.keys())
+            new_agents = {k: preset_agents.get(k, default_p) for k in sorted(all_keys)}
+            pri["agents"] = new_agents
             pri["active_preset"] = preset_name
             self.data["priorities"] = pri
             if persist:

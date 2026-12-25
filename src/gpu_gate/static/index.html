@@ -378,7 +378,7 @@
     /* ==================== 下方三栏实时操作台 ==================== */
     .ops-deck {
       display: grid;
-      grid-template-columns: minmax(270px, 0.92fr) minmax(380px, 1.28fr) minmax(320px, 1.05fr);
+      grid-template-columns: minmax(250px, 0.72fr) minmax(580px, 1.8fr) minmax(290px, 0.9fr);
       gap: 14px;
       flex: 1;
       min-height: 0;
@@ -431,49 +431,143 @@
     .badge.ok { border-color: rgba(157, 175, 85, 0.35); background: var(--olive-soft); color: #c7d689; }
     .badge.err { border-color: rgba(217, 87, 112, 0.4); background: var(--garnet-soft); color: #f1a0b0; }
 
-    /* 优先级细轨滑块（香槟金拉丝金属质感） */
-    .preset-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .preset-seg button {
-      height: 32px; border-radius: 5px; border: 1px solid var(--line);
-      background: #0b0e12; color: var(--fg-2); font-size: 13.5px; cursor: pointer; white-space: nowrap;
-      transition: all 0.15s;
+    /* 三列高亮场景预设板 + 图标卡片上下拖拽排序 */
+    .preset-board {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      flex: 1;
+      min-height: 220px;
+      align-items: stretch;
     }
-    .preset-seg button:hover { border-color: var(--line-gold); color: var(--fg); }
-    .preset-seg button.active {
+    @media (max-width: 900px) { .preset-board { grid-template-columns: 1fr; } }
+    .preset-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+      min-height: 0;
+      padding: 8px 8px 6px;
+      border-radius: 7px;
+      background: rgba(8, 10, 14, 0.62);
+      border: 1px solid var(--line-soft);
+      opacity: 0.76;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease, background 0.18s ease;
+    }
+    .preset-col:hover { opacity: 0.94; border-color: rgba(198, 164, 108, 0.28); }
+    .preset-col.active {
+      opacity: 1;
       border-color: var(--line-gold-strong);
-      background: linear-gradient(180deg, rgba(198, 164, 108, 0.16), rgba(198, 164, 108, 0.05));
+      background: linear-gradient(180deg, rgba(198, 164, 108, 0.10) 0%, rgba(10, 12, 16, 0.92) 38%);
+      box-shadow: inset 0 1px 0 rgba(224, 199, 156, 0.34), 0 0 20px -6px rgba(198, 164, 108, 0.22);
+    }
+    .pcol-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 6px 7px;
+      border-bottom: 1px solid var(--line-soft);
+      cursor: pointer;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .preset-col.active .pcol-hdr { border-bottom-color: rgba(198, 164, 108, 0.26); }
+    .pcol-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--fg-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .preset-col.active .pcol-title { color: var(--gold-hi); }
+    .pcol-pill {
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      color: var(--fg-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .preset-col.active .pcol-pill {
+      border-color: var(--line-gold-strong);
+      background: rgba(198, 164, 108, 0.16);
       color: var(--gold-hi);
-      box-shadow: inset 0 1px 0 rgba(224, 199, 156, 0.2);
     }
-    .rules-scroll {
-      flex: 1; min-height: 180px; overflow-y: auto;
-      display: flex; flex-direction: column; gap: 8px; padding-right: 6px; padding-bottom: 16px;
-      -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
-      mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+    .pcol-list {
+      flex: 1;
+      min-height: 120px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 2px 3px 12px 1px;
+      -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
     }
-    .rule-item {
-      display: grid; grid-template-columns: minmax(105px, 140px) 1fr 48px 24px; gap: 10px; align-items: center;
-      font-size: 13.5px; padding: 3px 0;
+    .agent-chip {
+      position: relative;
+      display: grid;
+      grid-template-columns: 11px 24px minmax(0, 1fr) auto 18px;
+      gap: 6px;
+      align-items: center;
+      padding: 4px 5px 4px 5px;
+      border-radius: 6px;
+      background: rgba(15, 19, 25, 0.92);
+      border: 1px solid rgba(36, 42, 52, 0.9);
+      cursor: grab;
+      user-select: none;
+      transition: border-color 0.14s, background 0.14s, transform 0.12s, opacity 0.12s;
+      flex-shrink: 0;
     }
-    .rule-name { color: var(--fg-2); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    input[type="range"].gold-slider {
-      -webkit-appearance: none; appearance: none; width: 100%; height: 3px; border-radius: 2px;
-      background: #232933; outline: none; cursor: pointer;
+    .agent-chip:hover {
+      border-color: rgba(198, 164, 108, 0.36);
+      background: rgba(22, 27, 35, 0.98);
     }
-    input[type="range"].gold-slider::-webkit-slider-thumb {
-      -webkit-appearance: none; appearance: none; width: 11px; height: 13px; border-radius: 2px;
-      background: linear-gradient(180deg, var(--gold-hi), var(--gold));
-      border: 1px solid #3a2e1c; box-shadow: 0 0 6px rgba(198, 164, 108, 0.4);
+    .agent-chip:active { cursor: grabbing; }
+    .agent-chip.dragging { opacity: 0.38; transform: scale(0.98); border-style: dashed; }
+    .agent-chip.drop-before::before, .agent-chip.drop-after::after {
+      content: "";
+      position: absolute;
+      left: 2px; right: 2px; height: 2px;
+      border-radius: 2px;
+      background: var(--gold-hi);
+      box-shadow: 0 0 8px rgba(224, 199, 156, 0.65);
+      pointer-events: none;
     }
-    .rule-num {
-      width: 48px; height: 26px; text-align: right; font-family: var(--mono); font-size: 13px;
-      background: #090b0e; border: 1px solid var(--line); border-radius: 3px; color: var(--gold-hi); padding: 0 5px;
+    .agent-chip.drop-before::before { top: -4px; }
+    .agent-chip.drop-after::after { bottom: -4px; }
+    .chip-grip {
+      font-size: 11px; line-height: 1; color: #525d69; letter-spacing: -1px; text-align: center;
     }
-    .rule-del {
-      width: 24px; height: 24px; border: 0; background: transparent; color: var(--fg-3); cursor: pointer; font-size: 14px; border-radius: 3px;
+    .agent-chip:hover .chip-grip { color: var(--gold); }
+    .chip-ico {
+      width: 24px; height: 24px; border-radius: 5px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-family: var(--mono); font-size: 10.5px; font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
     }
-    .rule-del:hover { color: #f1a0b0; background: var(--garnet-soft); }
-    .rule-add { display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+    .chip-name {
+      font-family: var(--mono); font-size: 12.5px; color: var(--fg);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .chip-rank {
+      font-family: var(--mono); font-size: 11px; color: var(--fg-3);
+      min-width: 20px; text-align: right;
+    }
+    .preset-col.active .agent-chip.top-rank .chip-rank { color: var(--gold-hi); font-weight: 600; }
+    .chip-del {
+      width: 18px; height: 18px; border: 0; background: transparent; color: var(--fg-3);
+      cursor: pointer; font-size: 12px; border-radius: 3px; padding: 0; opacity: 0;
+      transition: opacity 0.14s, color 0.14s, background 0.14s;
+    }
+    .agent-chip:hover .chip-del { opacity: 1; }
+    .chip-del:hover { color: #f1a0b0; background: var(--garnet-soft); }
+    .rule-add { display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); flex-shrink: 0; }
     .inp {
       background: #090b0e; border: 1px solid var(--line); border-radius: 5px;
       color: var(--fg); font-size: 13.5px; padding: 0 10px; height: 32px; outline: none;
@@ -651,14 +745,12 @@
         <section class="panel side-card rules-card">
           <div class="sc-hdr">
             <span>场景预设与客户端优先级</span>
-            <span id="rulesMeta" class="meta">即时写盘</span>
+            <span id="rulesMeta" class="meta">点击列切换 · 上下拖动排序</span>
           </div>
-          <div id="presetRow" class="preset-seg"></div>
-          <div id="rulesList" class="rules-scroll"></div>
+          <div id="presetBoard" class="preset-board"></div>
           <div class="rule-add">
-            <input id="newAgent" class="inp" type="text" placeholder="新增客户端标识 (如 obsidian)" style="flex:1" />
-            <input id="newWeight" class="inp mono" type="number" value="80" style="width:62px" />
-            <button class="btn gold sm" style="height:27px;padding:0 10px" onclick="addRule()">添加</button>
+            <input id="newAgent" class="inp" type="text" placeholder="新增客户端标识 (如 obsidian)，添加后可拖入任意位置" style="flex:1" />
+            <button class="btn gold sm" style="height:32px;padding:0 14px" onclick="addRule()">添加</button>
           </div>
         </section>
 
@@ -869,13 +961,192 @@ function saveAgentWeight(agent, val) {
   const agents = {}; agents[agent] = n;
   apiPost('/api/gate/rules', { agents }, `已更新 ${agent} = ${n}`);
 }
+let dragState = null;
+let lastPresetSig = '';
+
+function agentIconMeta(id) {
+  const k = String(id || '').toLowerCase();
+  // 按关键词分配低饱和配色与原创内联 SVG 矢量图标（零外链依赖）
+  if (/(cursor|vscode|trae|code|qoder|opencode|orca|antigravity|harness|workbench|studio)/.test(k)) {
+    const svg = /cursor|orca|antigravity/.test(k)
+      ? '<path d="M5 12L19 5l-4 14-3.5-5.5L5 12z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" fill="none"/>'
+      : '<path d="M8.5 8l-4 4 4 4M15.5 8l4 4-4 4M13 6l-2 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>';
+    return { bg: 'rgba(110,156,201,0.16)', fg: '#9ec5ea', svg };
+  }
+  if (/(comfy|image|paint|draw|art|render|vision|gen)/.test(k)) {
+    return {
+      bg: 'rgba(198,164,108,0.18)', fg: '#e6c996',
+      svg: '<rect x="4.5" y="5.5" width="15" height="13" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="9.2" cy="9.7" r="1.4" fill="currentColor"/><path d="M5.5 16.5l4.2-4 3 2.8 2.6-2.4 3.2 3.6" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/>',
+    };
+  }
+  if (/(music|audio|vox|sovits|voice|tts|sound)/.test(k)) {
+    return {
+      bg: 'rgba(126,196,154,0.16)', fg: '#9fd8b5',
+      svg: '<path d="M5 13v-2M9 16V8M13 18V6M17 15V9M20 13v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    };
+  }
+  if (/(n8n|flow|sync|bot|agent|hub|bridge|workbuddy|rakazo)/.test(k)) {
+    return {
+      bg: 'rgba(217,138,78,0.16)', fg: '#ebb183',
+      svg: '<circle cx="6.5" cy="12" r="2.1" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="17.5" cy="7" r="2.1" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="17.5" cy="17" r="2.1" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M8.5 11.1L15.4 7.9M8.5 12.9l6.9 3.2" stroke="currentColor" stroke-width="1.4"/>',
+    };
+  }
+  if (/(lan|web|http|net|remote)/.test(k)) {
+    return {
+      bg: 'rgba(141,153,166,0.16)', fg: '#c2ccd6',
+      svg: '<circle cx="12" cy="12" r="7.5" stroke="currentColor" stroke-width="1.4" fill="none"/><ellipse cx="12" cy="12" rx="3.4" ry="7.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4.8 12h14.4" stroke="currentColor" stroke-width="1.2"/>',
+    };
+  }
+  const letters = (k.replace(/[^a-z0-9]/g, '').slice(0, 2) || '?').toUpperCase();
+  return { bg: 'rgba(169,143,214,0.16)', fg: '#cab7ea', text: letters };
+}
+
+function renderChipIcon(id) {
+  const m = agentIconMeta(id);
+  const inner = m.svg
+    ? `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">${m.svg}</svg>`
+    : m.text;
+  return `<span class="chip-ico" style="background:${m.bg};color:${m.fg}">${inner}</span>`;
+}
+
 function addRule() {
   const a = document.getElementById('newAgent').value.trim().toLowerCase();
-  const w = parseInt(document.getElementById('newWeight').value, 10);
-  if (!a || isNaN(w)) { toast('请填写标识与整数权重'); return; }
-  const agents = {}; agents[a] = w;
-  apiPost('/api/gate/rules', { agents }, `已保存 ${a} = ${w}`);
+  if (!a) { toast('请填写客户端标识'); return; }
+  const agents = {}; agents[a] = 80;
+  apiPost('/api/gate/rules', { agents }, `已添加 ${a}（拖动可调序）`);
   document.getElementById('newAgent').value = '';
+}
+
+function clearDropMarks() {
+  document.querySelectorAll('.agent-chip.drop-before,.agent-chip.drop-after').forEach(el => {
+    el.classList.remove('drop-before', 'drop-after');
+  });
+}
+
+function onChipDragStart(e) {
+  const chip = e.currentTarget;
+  dragState = { preset: chip.dataset.preset, agent: chip.dataset.agent, el: chip };
+  chip.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', `${chip.dataset.preset}:${chip.dataset.agent}`);
+}
+
+function onChipDragEnd() {
+  clearDropMarks();
+  if (dragState && dragState.el) dragState.el.classList.remove('dragging');
+  dragState = null;
+}
+
+function onChipDragOver(e) {
+  if (!dragState) return;
+  const target = e.currentTarget;
+  if (target.dataset.preset !== dragState.preset || target === dragState.el) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  clearDropMarks();
+  const rect = target.getBoundingClientRect();
+  target.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
+}
+
+async function onChipDrop(e) {
+  if (!dragState) return;
+  const target = e.currentTarget;
+  if (target.dataset.preset !== dragState.preset || target === dragState.el) return;
+  e.preventDefault();
+  const list = target.parentElement;
+  const rect = target.getBoundingClientRect();
+  const before = e.clientY < rect.top + rect.height / 2;
+  clearDropMarks();
+  list.insertBefore(dragState.el, before ? target : target.nextSibling);
+  const preset = dragState.preset;
+  const movedAgent = dragState.agent;
+  const chips = Array.from(list.querySelectorAll('.agent-chip'));
+  const order = chips.map((el, idx) => {
+    const rk = el.querySelector('.chip-rank');
+    if (rk) rk.textContent = `#${idx + 1}`;
+    el.classList.toggle('top-rank', idx < 3);
+    return el.dataset.agent;
+  });
+  const newRank = order.indexOf(movedAgent) + 1;
+  dragState.el.classList.remove('dragging');
+  dragState = null;
+  try {
+    const r = await fetch(`/api/gate/preset/${encodeURIComponent(preset)}/order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order }),
+    });
+    if (!r.ok) toast('保存排序失败: HTTP ' + r.status);
+    else toast(`已更新排序：${movedAgent} 置为第 ${newRank} 位`);
+  } catch (err) {
+    toast('保存排序失败: ' + err);
+  }
+  refreshState();
+}
+
+function renderPresetBoard(pri) {
+  const board = document.getElementById('presetBoard');
+  if (!board || dragState) return;
+  const presets = pri.presets || {};
+  const baseAgents = pri.agents || {};
+  const activeKey = pri.active_preset || '';
+  const defaultP = Number(pri.default_priority ?? 20);
+  // 若预设与活跃状态未变化则跳过 DOM 重建，避免轮询打断悬停与拖拽
+  const sig = JSON.stringify({ a: activeKey, d: defaultP, p: presets, b: baseAgents });
+  if (sig === lastPresetSig) return;
+  lastPresetSig = sig;
+
+  const allKeys = new Set(Object.keys(baseAgents));
+  Object.values(presets).forEach(p => Object.keys((p && p.agents) || {}).forEach(k => allKeys.add(k)));
+
+  const rmEl = document.getElementById('rulesMeta');
+  if (rmEl) rmEl.textContent = `共 ${allKeys.size} 项 · 点击列高亮生效 · 上下拖动排序`;
+
+  // 保留各列滚动位置，避免切换或更新时跳回顶部
+  const prevScroll = {};
+  board.querySelectorAll('.preset-col').forEach(col => {
+    const lst = col.querySelector('.pcol-list');
+    if (lst) prevScroll[col.dataset.preset] = lst.scrollTop;
+  });
+
+  board.innerHTML = Object.entries(presets).map(([pk, pv]) => {
+    const isActive = pk === activeKey;
+    const pAgents = (pv && pv.agents) || {};
+    // 预设自身显式配置项排前，未配置项按默认权重靠后，避免跨列高权重泄漏
+    const merged = Array.from(allKeys).map(ak => {
+      const explicit = Object.prototype.hasOwnProperty.call(pAgents, ak);
+      return [ak, explicit ? Number(pAgents[ak]) : defaultP, explicit];
+    });
+    merged.sort((a, b) => (a[2] === b[2] ? 0 : (a[2] ? -1 : 1)) || b[1] - a[1] || a[0].localeCompare(b[0]));
+
+    const itemsHtml = merged.map(([ak, val], idx) => `
+      <div class="agent-chip${idx < 3 ? ' top-rank' : ''}" draggable="true" data-preset="${pk}" data-agent="${ak}" title="${ak}（当前权重 ${val}）· 上下拖动调整顺序">
+        <span class="chip-grip">⋮⋮</span>
+        ${renderChipIcon(ak)}
+        <span class="chip-name">${ak}</span>
+        <span class="chip-rank">#${idx + 1}</span>
+        <button class="chip-del" title="删除 ${ak}" onclick="event.stopPropagation();apiDelete('/api/gate/rules/agent/${encodeURIComponent(ak)}','已删除 ${ak}')">✕</button>
+      </div>`).join('');
+
+    return `<div class="preset-col${isActive ? ' active' : ''}" data-preset="${pk}">
+      <div class="pcol-hdr" title="${(pv && pv.description) || '点击切换并高亮此预设'}" onclick="apiPost('/api/gate/preset/${encodeURIComponent(pk)}',{},'已高亮生效：${(pv && pv.label) || pk}')">
+        <span class="pcol-title">${(pv && pv.label) || pk}</span>
+        <span class="pcol-pill">${isActive ? '生效中' : '点击启用'}</span>
+      </div>
+      <div class="pcol-list">${itemsHtml}</div>
+    </div>`;
+  }).join('');
+
+  board.querySelectorAll('.preset-col').forEach(col => {
+    const lst = col.querySelector('.pcol-list');
+    if (lst && prevScroll[col.dataset.preset] !== undefined) lst.scrollTop = prevScroll[col.dataset.preset];
+  });
+  board.querySelectorAll('.agent-chip').forEach(chip => {
+    chip.addEventListener('dragstart', onChipDragStart);
+    chip.addEventListener('dragend', onChipDragEnd);
+    chip.addEventListener('dragover', onChipDragOver);
+    chip.addEventListener('drop', onChipDrop);
+  });
 }
 
 /* ==================== 平滑 SVG 曲线与末端脉冲锚点 ==================== */
@@ -1372,25 +1643,8 @@ async function refreshState() {
     </div>`;
   }).join('');
 
-  // 预设与香槟金细轨滑块（焦点在输入框时不重绘）
-  const pri = data.priorities || {};
-  document.getElementById('presetRow').innerHTML = Object.entries(pri.presets || {}).map(([k, v]) =>
-    `<button class="${pri.active_preset === k ? 'active' : ''}" title="${v.description||''}" onclick="apiPost('/api/gate/preset/${k}',{},'已切换预设：${v.label||k}')">${v.label || k}</button>`
-  ).join('');
-  const activeTag = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.ruleInput;
-  if (!activeTag) {
-    const agents = Object.entries(pri.agents || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    const rmEl = document.getElementById('rulesMeta');
-    if (rmEl) rmEl.textContent = `共 ${agents.length} 项 · 即时写盘`;
-    document.getElementById('rulesList').innerHTML = agents.map(([k, v]) =>
-      `<div class="rule-item">
-        <span class="rule-name" title="${k}">${k}</span>
-        <input class="gold-slider" data-rule-input="1" type="range" min="0" max="150" step="5" value="${Math.min(150, Math.max(0, v))}" oninput="this.nextElementSibling.value=this.value" onchange="saveAgentWeight('${k}', this.value)" />
-        <input class="rule-num" data-rule-input="1" type="number" value="${v}" onchange="saveAgentWeight('${k}', this.value)" />
-        <button class="rule-del" title="删除 ${k}" onclick="apiDelete('/api/gate/rules/agent/${encodeURIComponent(k)}','已删除 ${k}')">✕</button>
-      </div>`
-    ).join('');
-  }
+  // 三列高亮预设板（拖拽中不重绘避免打断操作）
+  renderPresetBoard(data.priorities || {});
 
   // P0 触发源与仲裁事件流
   const trigs = arb.triggers || [];
