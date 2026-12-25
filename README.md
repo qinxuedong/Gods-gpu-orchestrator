@@ -105,6 +105,10 @@ Gods-gpu-orchestrator/
 
 ---
 
+## 上游关系与开源协议
+
+- 本项目以 [`mostlygeek/llama-swap`](https://github.com/mostlygeek/llama-swap)（**MIT**）作为底层显存编排底座，**零源码修改、进程级 HTTP 集成**；完整关系说明、第三方依赖协议（含可选 `LGPLv3` 组件）与原创边界见 [docs/ARCHITECTURE_AND_LICENSES.md](docs/ARCHITECTURE_AND_LICENSES.md)。
+
 ## 质量保障与协作流程
 
 仓库启用了 `main` 分支保护与自动 CI 门禁，所有改动需遵循 **「建 Issue → 切分支 → 提交 PR → 通过 CI → 合并 `main`」** 流程，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
