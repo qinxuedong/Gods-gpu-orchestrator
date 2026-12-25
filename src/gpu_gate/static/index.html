@@ -480,8 +480,27 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      cursor: text;
+      padding: 1px 4px;
+      margin-left: -4px;
+      border-radius: 4px;
     }
+    .pcol-title:hover { background: rgba(198, 164, 108, 0.1); }
     .preset-col.active .pcol-title { color: var(--gold-hi); }
+    .pcol-rename-inp {
+      flex: 1; min-width: 0; height: 24px; padding: 0 6px;
+      font-family: var(--sans); font-size: 13px; font-weight: 600;
+      background: #07090c; color: var(--gold-hi);
+      border: 1px solid var(--line-gold-strong); border-radius: 4px; outline: none;
+    }
+    .preset-col.drop-target {
+      border-color: var(--line-gold-strong);
+      background: linear-gradient(180deg, rgba(198, 164, 108, 0.14) 0%, rgba(10, 12, 16, 0.9) 100%);
+    }
+    .pcol-empty {
+      font-size: 12px; color: var(--fg-3); text-align: center;
+      padding: 18px 8px; border: 1px dashed rgba(60, 68, 82, 0.7); border-radius: 6px;
+    }
     .pcol-pill {
       font-size: 11px;
       font-family: var(--mono);
@@ -659,7 +678,7 @@
       <button class="btn" onclick="apiPost('/api/gate/pause', {}, '已暂停 AI 并释放显存')">暂停释放</button>
       <button class="btn gold" onclick="apiPost('/api/gate/resume', {}, '已恢复调度')">恢复</button>
       <button class="btn danger" onclick="apiPost('/api/gate/unload', {}, '已触发全量卸载')">全量卸载</button>
-      <a class="btn gold" href="/comfyui/" target="_blank">ComfyUI</a>
+      <a class="btn gold" href="/comfyui/" target="_blank" title="看板内打开 /comfyui/（本机兼容默认端口 http://127.0.0.1:8188/）">ComfyUI</a>
     </div>
   </header>
 
@@ -963,6 +982,8 @@ function saveAgentWeight(agent, val) {
 }
 let dragState = null;
 let lastPresetSig = '';
+let renamingPreset = null;
+let _hdrClickTimer = null;
 
 function agentIconMeta(id) {
   const k = String(id || '').toLowerCase();
@@ -1021,6 +1042,108 @@ function clearDropMarks() {
   document.querySelectorAll('.agent-chip.drop-before,.agent-chip.drop-after').forEach(el => {
     el.classList.remove('drop-before', 'drop-after');
   });
+  document.querySelectorAll('.preset-col.drop-target').forEach(el => el.classList.remove('drop-target'));
+}
+
+function collectBoardGroups() {
+  const groups = {};
+  document.querySelectorAll('#presetBoard .preset-col').forEach(col => {
+    groups[col.dataset.preset] = Array.from(col.querySelectorAll('.agent-chip')).map(el => el.dataset.agent);
+  });
+  return groups;
+}
+
+function refreshColRanks(col) {
+  const chips = Array.from(col.querySelectorAll('.agent-chip'));
+  chips.forEach((el, idx) => {
+    el.dataset.preset = col.dataset.preset;
+    el.classList.toggle('top-rank', idx < 3);
+    const rk = el.querySelector('.chip-rank');
+    if (rk) rk.textContent = `#${idx + 1}`;
+  });
+  const list = col.querySelector('.pcol-list');
+  const empty = list && list.querySelector('.pcol-empty');
+  if (!chips.length && list && !empty) {
+    const tip = document.createElement('div');
+    tip.className = 'pcol-empty';
+    tip.textContent = '拖入软件到本列';
+    list.appendChild(tip);
+  } else if (chips.length && empty) {
+    empty.remove();
+  }
+}
+
+async function saveBoardLayout(activePreset, okMsg) {
+  const groups = collectBoardGroups();
+  try {
+    const r = await fetch('/api/gate/presets/layout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groups, active_preset: activePreset }),
+    });
+    if (!r.ok) { toast('保存分组排序失败: HTTP ' + r.status); return; }
+    lastPresetSig = '';
+    if (okMsg) toast(okMsg);
+  } catch (err) {
+    toast('保存分组排序失败: ' + err);
+  }
+  refreshState();
+}
+
+function onColHeaderClick(pk, label) {
+  if (renamingPreset) return;
+  if (_hdrClickTimer) clearTimeout(_hdrClickTimer);
+  _hdrClickTimer = setTimeout(() => {
+    _hdrClickTimer = null;
+    saveBoardLayout(pk, `已高亮生效：${label}`);
+  }, 190);
+}
+
+function startRenamePreset(e, pk, curLabel) {
+  e.stopPropagation();
+  if (_hdrClickTimer) { clearTimeout(_hdrClickTimer); _hdrClickTimer = null; }
+  renamingPreset = pk;
+  const span = e.currentTarget;
+  const inp = document.createElement('input');
+  inp.className = 'pcol-rename-inp';
+  inp.value = curLabel;
+  inp.maxLength = 24;
+  inp.addEventListener('click', ev => ev.stopPropagation());
+  inp.addEventListener('dblclick', ev => ev.stopPropagation());
+
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const next = inp.value.trim();
+    renamingPreset = null;
+    if (save && next && next !== curLabel) {
+      try {
+        const r = await fetch(`/api/gate/preset/${encodeURIComponent(pk)}/rename`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ label: next }),
+        });
+        if (!r.ok) toast('重命名失败: HTTP ' + r.status);
+        else toast(`已重命名为「${next}」`);
+      } catch (err) {
+        toast('重命名失败: ' + err);
+      }
+      lastPresetSig = '';
+      refreshState();
+    } else {
+      lastPresetSig = '';
+      refreshState();
+    }
+  };
+  inp.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  });
+  inp.addEventListener('blur', () => finish(true));
+  span.replaceWith(inp);
+  inp.focus();
+  inp.select();
 }
 
 function onChipDragStart(e) {
@@ -1028,7 +1151,7 @@ function onChipDragStart(e) {
   dragState = { preset: chip.dataset.preset, agent: chip.dataset.agent, el: chip };
   chip.classList.add('dragging');
   e.dataTransfer.effectAllowed = 'move';
-  e.dataTransfer.setData('text/plain', `${chip.dataset.preset}:${chip.dataset.agent}`);
+  e.dataTransfer.setData('text/plain', chip.dataset.agent);
 }
 
 function onChipDragEnd() {
@@ -1040,53 +1163,70 @@ function onChipDragEnd() {
 function onChipDragOver(e) {
   if (!dragState) return;
   const target = e.currentTarget;
-  if (target.dataset.preset !== dragState.preset || target === dragState.el) return;
+  if (target === dragState.el) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.dataTransfer.dropEffect = 'move';
+  clearDropMarks();
+  const col = target.closest('.preset-col');
+  if (col) col.classList.add('drop-target');
+  const rect = target.getBoundingClientRect();
+  target.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
+}
+
+function onListDragOver(e) {
+  if (!dragState) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
   clearDropMarks();
-  const rect = target.getBoundingClientRect();
-  target.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
+  const col = e.currentTarget.closest('.preset-col');
+  if (col) col.classList.add('drop-target');
+}
+
+async function _finalizeDrop(movedEl, movedAgent, srcCol, dstCol) {
+  refreshColRanks(srcCol);
+  if (dstCol !== srcCol) refreshColRanks(dstCol);
+  const activeCol = document.querySelector('#presetBoard .preset-col.active');
+  const activePk = activeCol ? activeCol.dataset.preset : null;
+  const dstLabel = (dstCol.querySelector('.pcol-title') || {}).textContent || dstCol.dataset.preset;
+  const msg = dstCol !== srcCol
+    ? `已将 ${movedAgent} 移入「${dstLabel}」`
+    : `已更新「${dstLabel}」内 ${movedAgent} 的顺序`;
+  movedEl.classList.remove('dragging');
+  dragState = null;
+  await saveBoardLayout(activePk, msg);
 }
 
 async function onChipDrop(e) {
   if (!dragState) return;
   const target = e.currentTarget;
-  if (target.dataset.preset !== dragState.preset || target === dragState.el) return;
+  if (target === dragState.el) return;
   e.preventDefault();
+  e.stopPropagation();
+  const srcCol = dragState.el.closest('.preset-col');
+  const dstCol = target.closest('.preset-col');
   const list = target.parentElement;
   const rect = target.getBoundingClientRect();
   const before = e.clientY < rect.top + rect.height / 2;
   clearDropMarks();
   list.insertBefore(dragState.el, before ? target : target.nextSibling);
-  const preset = dragState.preset;
-  const movedAgent = dragState.agent;
-  const chips = Array.from(list.querySelectorAll('.agent-chip'));
-  const order = chips.map((el, idx) => {
-    const rk = el.querySelector('.chip-rank');
-    if (rk) rk.textContent = `#${idx + 1}`;
-    el.classList.toggle('top-rank', idx < 3);
-    return el.dataset.agent;
-  });
-  const newRank = order.indexOf(movedAgent) + 1;
-  dragState.el.classList.remove('dragging');
-  dragState = null;
-  try {
-    const r = await fetch(`/api/gate/preset/${encodeURIComponent(preset)}/order`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ order }),
-    });
-    if (!r.ok) toast('保存排序失败: HTTP ' + r.status);
-    else toast(`已更新排序：${movedAgent} 置为第 ${newRank} 位`);
-  } catch (err) {
-    toast('保存排序失败: ' + err);
-  }
-  refreshState();
+  await _finalizeDrop(dragState.el, dragState.agent, srcCol, dstCol);
+}
+
+async function onListDrop(e) {
+  if (!dragState) return;
+  e.preventDefault();
+  const list = e.currentTarget;
+  const srcCol = dragState.el.closest('.preset-col');
+  const dstCol = list.closest('.preset-col');
+  clearDropMarks();
+  list.appendChild(dragState.el);
+  await _finalizeDrop(dragState.el, dragState.agent, srcCol, dstCol);
 }
 
 function renderPresetBoard(pri) {
   const board = document.getElementById('presetBoard');
-  if (!board || dragState) return;
+  if (!board || dragState || renamingPreset) return;
   const presets = pri.presets || {};
   const baseAgents = pri.agents || {};
   const activeKey = pri.active_preset || '';
@@ -1096,42 +1236,58 @@ function renderPresetBoard(pri) {
   if (sig === lastPresetSig) return;
   lastPresetSig = sig;
 
+  const presetEntries = Object.entries(presets);
   const allKeys = new Set(Object.keys(baseAgents));
-  Object.values(presets).forEach(p => Object.keys((p && p.agents) || {}).forEach(k => allKeys.add(k)));
+  presetEntries.forEach(([, pv]) => Object.keys((pv && pv.agents) || {}).forEach(k => allKeys.add(k)));
+
+  // 全局去重：每个软件仅归属 1 个预设列（未显式归属的新增软件默认放入当前高亮列）
+  const assigned = new Set();
+  const grouped = {};
+  presetEntries.forEach(([pk, pv]) => {
+    const pAgents = (pv && pv.agents) || {};
+    const list = Object.entries(pAgents)
+      .filter(([ak]) => !assigned.has(ak))
+      .sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]));
+    list.forEach(([ak]) => assigned.add(ak));
+    grouped[pk] = list;
+  });
+  const fallbackPk = (activeKey && grouped[activeKey]) ? activeKey : (presetEntries[0] && presetEntries[0][0]);
+  if (fallbackPk) {
+    Array.from(allKeys).filter(ak => !assigned.has(ak)).sort().forEach(ak => {
+      grouped[fallbackPk].push([ak, Number(baseAgents[ak] ?? defaultP)]);
+      assigned.add(ak);
+    });
+  }
 
   const rmEl = document.getElementById('rulesMeta');
-  if (rmEl) rmEl.textContent = `共 ${allKeys.size} 项 · 点击列高亮生效 · 上下拖动排序`;
+  if (rmEl) rmEl.textContent = `共 ${assigned.size} 项（无重复）· 点击列高亮 · 跨列拖动换组 · 双击标题改名`;
 
-  // 保留各列滚动位置，避免切换或更新时跳回顶部
   const prevScroll = {};
   board.querySelectorAll('.preset-col').forEach(col => {
     const lst = col.querySelector('.pcol-list');
     if (lst) prevScroll[col.dataset.preset] = lst.scrollTop;
   });
 
-  board.innerHTML = Object.entries(presets).map(([pk, pv]) => {
+  board.innerHTML = presetEntries.map(([pk, pv]) => {
     const isActive = pk === activeKey;
-    const pAgents = (pv && pv.agents) || {};
-    // 预设自身显式配置项排前，未配置项按默认权重靠后，避免跨列高权重泄漏
-    const merged = Array.from(allKeys).map(ak => {
-      const explicit = Object.prototype.hasOwnProperty.call(pAgents, ak);
-      return [ak, explicit ? Number(pAgents[ak]) : defaultP, explicit];
-    });
-    merged.sort((a, b) => (a[2] === b[2] ? 0 : (a[2] ? -1 : 1)) || b[1] - a[1] || a[0].localeCompare(b[0]));
-
-    const itemsHtml = merged.map(([ak, val], idx) => `
-      <div class="agent-chip${idx < 3 ? ' top-rank' : ''}" draggable="true" data-preset="${pk}" data-agent="${ak}" title="${ak}（当前权重 ${val}）· 上下拖动调整顺序">
-        <span class="chip-grip">⋮⋮</span>
-        ${renderChipIcon(ak)}
-        <span class="chip-name">${ak}</span>
-        <span class="chip-rank">#${idx + 1}</span>
-        <button class="chip-del" title="删除 ${ak}" onclick="event.stopPropagation();apiDelete('/api/gate/rules/agent/${encodeURIComponent(ak)}','已删除 ${ak}')">✕</button>
-      </div>`).join('');
+    const label = (pv && pv.label) || pk;
+    const safeLabelAttr = label.replace(/"/g, '&quot;').replace(/'/g, "\\'");
+    const list = grouped[pk] || [];
+    const itemsHtml = list.length
+      ? list.map(([ak, val], idx) => `
+        <div class="agent-chip${idx < 3 ? ' top-rank' : ''}" draggable="true" data-preset="${pk}" data-agent="${ak}" title="${ak}（权重 ${val}）· 可上下调序或跨列拖动">
+          <span class="chip-grip">⋮⋮</span>
+          ${renderChipIcon(ak)}
+          <span class="chip-name">${ak}</span>
+          <span class="chip-rank">#${idx + 1}</span>
+          <button class="chip-del" title="删除 ${ak}" onclick="event.stopPropagation();apiDelete('/api/gate/rules/agent/${encodeURIComponent(ak)}','已删除 ${ak}')">✕</button>
+        </div>`).join('')
+      : '<div class="pcol-empty">拖入软件到本列</div>';
 
     return `<div class="preset-col${isActive ? ' active' : ''}" data-preset="${pk}">
-      <div class="pcol-hdr" title="${(pv && pv.description) || '点击切换并高亮此预设'}" onclick="apiPost('/api/gate/preset/${encodeURIComponent(pk)}',{},'已高亮生效：${(pv && pv.label) || pk}')">
-        <span class="pcol-title">${(pv && pv.label) || pk}</span>
-        <span class="pcol-pill">${isActive ? '生效中' : '点击启用'}</span>
+      <div class="pcol-hdr" title="单击启用此列 · 双击名称重命名" onclick="onColHeaderClick('${pk}','${safeLabelAttr}')">
+        <span class="pcol-title" ondblclick="startRenamePreset(event,'${pk}','${safeLabelAttr}')">${label}</span>
+        <span class="pcol-pill">${isActive ? '生效中' : list.length + ' 项'}</span>
       </div>
       <div class="pcol-list">${itemsHtml}</div>
     </div>`;
@@ -1139,7 +1295,11 @@ function renderPresetBoard(pri) {
 
   board.querySelectorAll('.preset-col').forEach(col => {
     const lst = col.querySelector('.pcol-list');
-    if (lst && prevScroll[col.dataset.preset] !== undefined) lst.scrollTop = prevScroll[col.dataset.preset];
+    if (lst) {
+      if (prevScroll[col.dataset.preset] !== undefined) lst.scrollTop = prevScroll[col.dataset.preset];
+      lst.addEventListener('dragover', onListDragOver);
+      lst.addEventListener('drop', onListDrop);
+    }
   });
   board.querySelectorAll('.agent-chip').forEach(chip => {
     chip.addEventListener('dragstart', onChipDragStart);

@@ -4,6 +4,9 @@
 server:
   host: "0.0.0.0"
   port: 9000
+  # 可选：监听 ComfyUI 默认端口并透明转发到受管 /comfyui/（0 表示关闭；推荐本机设为 8188）
+  comfyui_compat_host: "127.0.0.1"
+  comfyui_compat_port: 0
   llama_swap_url: "http://127.0.0.1:9001"
   lm_studio_url: "http://127.0.0.1:1234"
   # 局域网访问鉴权密钥文件路径（请勿把密钥明文写进仓库）

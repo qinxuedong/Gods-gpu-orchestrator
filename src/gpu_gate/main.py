@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import signal
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,42 @@ from .watcher import PreemptionArbiter, PreemptTrigger
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
+def create_comfyui_compat_app(proxy: GatewayProxy) -> FastAPI:
+    """创建 ComfyUI 默认端口兼容转发子应用（默认 127.0.0.1:8188 -> 受管 /comfyui/）。"""
+    compat = FastAPI(title="Gods GPU Orchestrator (ComfyUI compat)", version="0.2.0")
+
+    @compat.websocket("/ws")
+    async def compat_ws(ws: WebSocket) -> None:
+        await proxy.proxy_comfyui_ws(ws)
+
+    @compat.post("/prompt")
+    async def compat_prompt(request: Request) -> Response:
+        return await proxy.handle_comfyui_prompt(request, "/comfyui/prompt")
+
+    @compat.post("/api/prompt")
+    async def compat_api_prompt(request: Request) -> Response:
+        return await proxy.handle_comfyui_prompt(request, "/comfyui/api/prompt")
+
+    @compat.api_route("/", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+    @compat.api_route("/{subpath:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+    async def compat_passthrough(request: Request, subpath: str = "") -> Response:
+        target = "/comfyui" + (f"/{subpath}" if subpath else "/")
+        return await proxy.passthrough(request, target)
+
+    return compat
+
+
+def _can_bind(host: str, port: int) -> bool:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
 def create_app(
     config_path: Path | str = DEFAULT_CONFIG_PATH,
     *,
@@ -46,6 +83,7 @@ def create_app(
     loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
     bg_tasks: list[asyncio.Task[Any]] = []
     tray_holder: dict[str, TrayController | None] = {"tray": None}
+    compat_holder: dict[str, uvicorn.Server | None] = {"server": None}
 
     async def _handle_preempt(reason: str, triggers: list[PreemptTrigger]) -> None:
         await scheduler.enter_preempt(reason)
@@ -126,7 +164,27 @@ def create_app(
                 )
                 if tray.start():
                     tray_holder["tray"] = tray
+
+            compat_port = int(config.server.get("comfyui_compat_port") or 0)
+            compat_host = str(config.server.get("comfyui_compat_host", "127.0.0.1"))
+            if compat_port > 0:
+                if _can_bind(compat_host, compat_port):
+                    compat_app = create_comfyui_compat_app(proxy)
+                    compat_cfg = uvicorn.Config(compat_app, host=compat_host, port=compat_port, log_level="warning")
+                    compat_srv = uvicorn.Server(compat_cfg)
+                    compat_srv.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+                    compat_holder["server"] = compat_srv
+                    bg_tasks.append(asyncio.create_task(compat_srv.serve()))
+                    store.add_event("compat", f"已启用 ComfyUI 兼容入口 {compat_host}:{compat_port} -> /comfyui/")
+                else:
+                    store.add_event(
+                        "compat",
+                        f"ComfyUI 兼容端口 {compat_host}:{compat_port} 已被占用，跳过启动（主网关不受影响）",
+                        level="warn",
+                    )
         yield
+        if compat_holder["server"] is not None:
+            compat_holder["server"].should_exit = True
         for t in bg_tasks:
             t.cancel()
         for t in bg_tasks:
@@ -268,6 +326,32 @@ def create_app(
             await scheduler.reapply_rules()
         first_name = next(iter((updated.get("presets") or {}).get(preset_name, {}).get("agents") or {}), "-")
         store.add_event("manual", f"已更新预设列排序: {preset_name}（首位 {first_name}）")
+        return JSONResponse({"ok": True, "priorities": updated})
+
+    @app.post("/api/gate/presets/layout")
+    async def gate_presets_layout(payload: dict[str, Any] = Body(...)) -> Response:
+        groups = payload.get("groups") or {}
+        active_preset = payload.get("active_preset")
+        if not isinstance(groups, dict):
+            return JSONResponse(status_code=400, content={"error": "groups 必须是对象"})
+        try:
+            updated = config.set_preset_groups(groups, active_preset=active_preset, persist=True)
+        except KeyError as exc:
+            return JSONResponse(status_code=404, content={"error": str(exc)})
+        await scheduler.reapply_rules()
+        store.add_event("manual", f"已更新三列分组与排序（生效列 {updated.get('active_preset')}）")
+        return JSONResponse({"ok": True, "priorities": updated})
+
+    @app.post("/api/gate/preset/{preset_name}/rename")
+    async def gate_preset_rename(preset_name: str, payload: dict[str, Any] = Body(...)) -> Response:
+        label = str(payload.get("label") or "")
+        try:
+            updated = config.rename_preset(preset_name, label, persist=True)
+        except KeyError as exc:
+            return JSONResponse(status_code=404, content={"error": str(exc)})
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"error": str(exc)})
+        store.add_event("manual", f"已重命名预设列 {preset_name} -> {updated['presets'][preset_name]['label']}")
         return JSONResponse({"ok": True, "priorities": updated})
 
     @app.post("/api/gate/jobs/{job_id}/boost")
