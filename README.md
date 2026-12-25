@@ -29,30 +29,31 @@
 
 ---
 
-## 快速开始
+## 快速开始（一条命令自动就绪）
 
-### 1. 环境准备
+### 1. 一键初始化（依赖 + 随仓底座 + 配置模板）
 
-- Python 3.11+（推荐 `uv`）
-- 下载对应平台的 [`llama-swap`](https://github.com/mostlygeek/llama-swap/releases) 可执行文件并放入 `bin/`（该目录已被 `.gitignore` 忽略）
+- **Windows（PowerShell）**：
+  ```powershell
+  .\scripts\bootstrap.ps1
+  ```
+- **Linux / macOS**：
+  ```bash
+  bash scripts/bootstrap.sh
+  ```
 
-```bash
-pip install -e ".[tray,dev]"
-```
-
-### 2. 创建本机私有配置（`.local/`，不会进仓）
-
-```powershell
-mkdir .local\configs -Force
-copy configs\llama-swap.example.yaml .local\configs\llama-swap.yaml
-copy configs\gpu-gate.example.yaml   .local\configs\gpu-gate.yaml
-```
+`bootstrap` 脚本会自动完成三件事：
+1. 使用仓库锁文件 [`uv.lock`](uv.lock) 安装 Python 依赖（优先 `uv sync`，无 `uv` 自动回退 `pip`）；
+2. 自动从 **本仓库同源 GitHub Releases（`v0.2.0`）** 拉取随仓分发的 `llama-swap v286`（MIT，附 SHA256 严格校验与完整版权声明 [THIRD_PARTY_NOTICES/llama-swap-LICENSE.md](THIRD_PARTY_NOTICES/llama-swap-LICENSE.md)）；若当前平台包未挂载则自动回退上游官方 Release；
+3. 自动从 `configs/*.example.yaml` 初始化 `.local/configs/llama-swap.yaml` 与 `.local/configs/gpu-gate.yaml`。
 
 按你的本机 GPU 显存容量、模型路径、客户端优先级和 P0 抢占名单编辑 `.local\configs\*.yaml`。
 
 > **隐私隔离约定**：本机私有配置、本机文档、启动包装脚本、密钥文件与运行日志请统一放在 `.local/` 或 `logs/` 下；启动脚本会自动优先加载 `.local/configs/`。
 
-### 3. 一键启停与可选开机自启（Windows）
+### 2. 一键启停与可选开机自启（Windows）
+
+若尚未执行过 `bootstrap`，直接运行 `start-all.ps1` 时也会自动检测并拉取缺失的 `llama-swap` 底座。
 
 ```powershell
 # 启动完整栈（llama-swap :9001 + gpu-gate 全中文控制台 :9000 + 系统托盘）
