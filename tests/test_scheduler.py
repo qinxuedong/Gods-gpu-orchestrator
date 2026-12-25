@@ -111,3 +111,30 @@ def test_dynamic_rules_and_preset_persist(tmp_path: Path) -> None:
         store.close()
 
     asyncio.run(_run())
+
+
+def test_preset_drag_order_and_delete_cleanup(tmp_path: Path) -> None:
+    cfg = _make_cfg(tmp_path)
+    # 拖拽非当前生效列（creative），不应抢切 active_preset，但必须保存独立排序
+    cfg.set_preset_order("creative", ["n8n", "antigravity", "comfyui"], persist=True)
+    reloaded = GateConfig(cfg.path)
+    assert reloaded.priorities["active_preset"] == "coding"
+    cr = reloaded.priorities["presets"]["creative"]["agents"]
+    assert cr["n8n"] > cr["antigravity"] > cr["comfyui"] >= 20
+
+    # 拖拽当前生效列（coding），立即生效并写盘
+    reloaded.set_preset_order("coding", ["comfyui", "n8n", "antigravity"], persist=True)
+    assert reloaded.resolve_agent_priority("comfyui") > reloaded.resolve_agent_priority("n8n") > reloaded.resolve_agent_priority("antigravity")
+
+    # 删除规则应同步从所有预设列移除
+    reloaded.delete_agent_rule("n8n", persist=True)
+    after_del = GateConfig(cfg.path).priorities
+    assert "n8n" not in after_del["agents"]
+    assert "n8n" not in after_del["presets"]["coding"]["agents"]
+    assert "n8n" not in after_del["presets"]["creative"]["agents"]
+
+    # 切换到另一预设时，不应被前一个预设的 150 权重泄漏压制
+    reloaded.update_priorities(agents={"solo-high": 150}, persist=True)
+    switched = reloaded.apply_preset("creative", persist=True)
+    assert switched["agents"]["solo-high"] == 20
+    assert switched["agents"]["antigravity"] > switched["agents"]["comfyui"]
