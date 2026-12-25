@@ -127,3 +127,35 @@ def test_query_gpu_stats_parses_power_and_fan(monkeypatch) -> None:
     assert _opt_float("[N/A]") is None
     assert _opt_int("Not Supported") is None
     assert _opt_float("58.16") == 58.16
+
+
+def test_managed_only_excluded_exes_checks_ancestor_chain() -> None:
+    cfg_pre = {
+        "excluded_exes": ["dwm.exe", "llama-swap.exe"],
+        "excluded_cmdline_substrings": [],
+        "managed_parent_exes": ["llama-swap.exe", "llama-swap"],
+        "managed_only_excluded_exes": ["mock-engine.exe"],
+        "unknown_vram_threshold_mib": 4000,
+    }
+    procs = [
+        # 受 llama-swap 托管的多级子进程 -> 正常排除
+        ProcessSnapshot(pid=100, ppid=1, name="llama-swap.exe", exe="", cmdline=""),
+        ProcessSnapshot(pid=101, ppid=100, name="powershell.exe", exe="", cmdline=""),
+        ProcessSnapshot(pid=102, ppid=101, name="mock-engine.exe", exe="", cmdline=""),
+        # 外部手动拉起的高显存实例 -> 必须被捕获
+        ProcessSnapshot(pid=200, ppid=1, name="cmd.exe", exe="", cmdline=""),
+        ProcessSnapshot(pid=201, ppid=200, name="mock-engine.exe", exe="", cmdline=""),
+        # 外部空载实例（低于阈值）-> 不误报抢占
+        ProcessSnapshot(pid=202, ppid=200, name="mock-engine.exe", exe="", cmdline=""),
+        # 父子环路保护 -> 不死循环且不被误判为托管
+        ProcessSnapshot(pid=300, ppid=301, name="helper.exe", exe="", cmdline=""),
+        ProcessSnapshot(pid=301, ppid=300, name="mock-engine.exe", exe="", cmdline=""),
+    ]
+    vram = {102: 21000.0, 201: 21180.0, 202: 500.0, 301: 9000.0}
+    trigs = detect_triggers(cfg_pre, procs, vram, [])
+    # 相同 kind + label 会去重，只保留高显存的一条并带有非托管说明
+    assert len(trigs) == 1
+    assert trigs[0].kind == "unknown_gpu"
+    assert trigs[0].label == "mock-engine.exe"
+    assert trigs[0].pid in (201, 301)
+    assert "非 llama-swap 托管" in trigs[0].detail

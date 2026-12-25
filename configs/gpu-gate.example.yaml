@@ -65,6 +65,12 @@ preemption:
     - "lms_holder.py"
     - "gpu_gate"
     - "gpu-gate"
+  # 仅当祖先进程链包含 managed_parent_exes 时才排除的引擎程序；
+  # 若从外部绕过 llama-swap 直接启动且显存超过 unknown_vram_threshold_mib，会触发 unknown_gpu 检查提醒。
+  managed_parent_exes:
+    - "llama-swap.exe"
+    - "llama-swap"
+  managed_only_excluded_exes: []
   managed_cleanup_exes: []
   managed_cleanup_cmdline_substrings:
     - "comfyui\\main.py"
