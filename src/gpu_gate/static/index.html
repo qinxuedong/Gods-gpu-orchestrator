@@ -3,372 +3,740 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gods GPU Orchestrator · 通用单卡 GPU 调度与统计控制台</title>
+  <title>Gods GPU Orchestrator · 通用单卡 GPU 调度控制台</title>
   <style>
     :root {
-      --bg: #0b0e14;
-      --panel: #131720;
-      --panel-2: #191f2b;
-      --border: #252d3d;
-      --text: #e8edf5;
-      --muted: #8b97ab;
-      --green: #22c55e;
-      --teal: #2dd4bf;
-      --blue: #3b82f6;
-      --amber: #f59e0b;
-      --red: #ef4444;
-      --purple: #a855f7;
+      /* 玄武岩深曜黑层叠色板 + 低饱和拉丝香槟金（绝非刺眼亮黄） */
+      --bg-0: #07090c;
+      --bg-1: #0c0f13;
+      --bg-2: #11151b;
+      --bg-3: #171c24;
+      --line: #21262e;
+      --line-soft: #171c22;
+      --line-gold: rgba(198, 164, 108, 0.24);
+      --line-gold-strong: rgba(214, 184, 132, 0.48);
+
+      --gold: #c6a46c;
+      --gold-hi: #e0c79c;
+      --gold-dim: #7a633c;
+      --gold-glow: rgba(198, 164, 108, 0.16);
+
+      --steel: #6e9cc9;
+      --steel-soft: rgba(110, 156, 201, 0.18);
+      --ember: #d98a4e;
+      --olive: #9daf55;
+      --olive-soft: rgba(157, 175, 85, 0.15);
+      --garnet: #d95770;
+      --garnet-soft: rgba(217, 87, 112, 0.16);
+
+      --fg: #edf0f3;
+      --fg-2: #b9c3cd;
+      --fg-3: #8d99a6;
+      --cache-gold: #b8a37e;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     }
+
     * { box-sizing: border-box; }
+    html, body { height: 100%; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: radial-gradient(circle at top right, #141c2c 0%, var(--bg) 55%);
-      color: var(--text);
+      font-family: var(--sans);
+      color: var(--fg);
+      background-color: var(--bg-0);
+      background-image:
+        radial-gradient(ellipse 80% 45% at 50% -10%, rgba(198, 164, 108, 0.065), transparent 65%),
+        radial-gradient(rgba(198, 164, 108, 0.055) 1px, transparent 1px);
+      background-size: 100% 100%, 26px 26px;
+      overflow-x: hidden;
+    }
+
+    .shell {
+      max-width: 1920px;
       min-height: 100vh;
-      padding: 18px 20px 28px;
+      margin: 0 auto;
+      padding: 0 18px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
-    .container { max-width: 1380px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-    header {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px;
+    @media (min-width: 1221px) and (min-height: 760px) {
+      .shell { height: 100vh; }
     }
-    .brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
-    .brand .sub { font-size: 12px; color: var(--muted); }
+
+    /* ==================== 顶栏（54px，单行绝不折行） ==================== */
+    header.topbar {
+      height: 54px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 4px;
+      border-bottom: 1px solid var(--line);
+      position: relative;
+      flex-shrink: 0;
+    }
+    header.topbar::after {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; bottom: -1px; height: 1px;
+      background: linear-gradient(90deg, transparent, var(--line-gold), transparent);
+      pointer-events: none;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 11px; white-space: nowrap; flex-shrink: 0;
+    }
+    .brand-mark {
+      width: 26px; height: 26px; display: block; flex-shrink: 0;
+    }
+    .brand h1 {
+      margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.35px; color: var(--fg);
+      white-space: nowrap;
+    }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
+      white-space: nowrap; flex-shrink: 0;
+      border: 1px solid rgba(157, 175, 85, 0.34);
+      background: var(--olive-soft);
+      color: #c7d689;
+    }
+    .status-pill.busy { border-color: rgba(198, 164, 108, 0.42); background: var(--gold-glow); color: var(--gold-hi); }
+    .status-pill.warn { border-color: rgba(217, 138, 78, 0.45); background: rgba(217, 138, 78, 0.14); color: #efb683; }
+    .status-pill.danger { border-color: rgba(217, 87, 112, 0.45); background: var(--garnet-soft); color: #f1a0b0; }
+    .s-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+      animation: fiberPulse 2.4s ease-in-out infinite;
+    }
+    @keyframes fiberPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+
+    /* 居中下划线双标签 */
     .nav-tabs {
-      display: inline-flex; background: #0c1018; border: 1px solid var(--border);
-      border-radius: 10px; padding: 3px; gap: 3px;
+      display: flex; align-items: center; gap: 24px; height: 100%; flex-shrink: 0;
     }
     .nav-tab {
-      background: transparent; border: 0; color: var(--muted); padding: 7px 14px;
-      border-radius: 8px; font-size: 13px; cursor: pointer; font-weight: 500;
+      position: relative;
+      height: 100%;
+      background: transparent;
+      border: 0;
+      color: var(--fg-3);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 0 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.18s ease;
     }
-    .nav-tab.active { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
-    .pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
-      background: rgba(34,197,94,0.14); color: var(--green); border: 1px solid rgba(34,197,94,0.3);
+    .nav-tab:hover { color: var(--fg); }
+    .nav-tab.active { color: var(--gold-hi); }
+    .nav-tab.active::after {
+      content: "";
+      position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold), transparent);
     }
-    .pill.red { background: rgba(239,68,68,0.16); color: var(--red); border-color: rgba(239,68,68,0.35); }
-    .pill.amber { background: rgba(245,158,11,0.16); color: var(--amber); border-color: rgba(245,158,11,0.35); }
-    .pill.blue { background: rgba(59,130,246,0.16); color: var(--blue); border-color: rgba(59,130,246,0.35); }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    button {
-      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-      padding: 7px 12px; border-radius: 8px; font-size: 12px; cursor: pointer; transition: .15s;
+
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 30px; padding: 0 11px; border-radius: 6px;
+      background: linear-gradient(180deg, #161a21 0%, #101318 100%);
+      border: 1px solid var(--line);
+      color: var(--fg-2);
+      font-family: var(--sans); font-size: 12px; font-weight: 500;
+      cursor: pointer; white-space: nowrap; text-decoration: none;
+      transition: border-color 0.16s, color 0.16s, background 0.16s, box-shadow 0.16s;
     }
-    button:hover { border-color: var(--blue); background: #222b3d; }
-    button.primary { background: rgba(59,130,246,0.2); border-color: rgba(59,130,246,0.5); color: #bfdbfe; }
-    button.danger { background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.45); color: #fecaca; }
-    button.warn { background: rgba(245,158,11,0.18); border-color: rgba(245,158,11,0.45); color: #fde68a; }
-    button.teal { background: rgba(45,212,191,0.16); border-color: rgba(45,212,191,0.45); color: #99f6e4; }
-    button.sm { padding: 4px 8px; font-size: 11px; }
-    .tab-panel { display: none; flex-direction: column; gap: 14px; }
-    .tab-panel.active { display: flex; }
-    .card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 15px 18px;
+    .btn:hover {
+      border-color: var(--line-gold-strong);
+      color: var(--gold-hi);
+      box-shadow: 0 0 12px rgba(198, 164, 108, 0.08);
     }
-    .card h2 {
-      margin: 0 0 12px 0; font-size: 14px; color: var(--text);
-      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    .btn.gold {
+      border-color: var(--line-gold);
+      color: var(--gold-hi);
+      background: linear-gradient(180deg, rgba(198, 164, 108, 0.12) 0%, rgba(198, 164, 108, 0.04) 100%);
     }
-    .vram-bar-wrap {
-      background: #090c12; border: 1px solid var(--border); border-radius: 10px; height: 16px; overflow: hidden; margin: 8px 0;
+    .btn.danger:hover {
+      border-color: rgba(217, 87, 112, 0.55);
+      color: #f2a2b2;
+      box-shadow: 0 0 12px rgba(217, 87, 112, 0.1);
     }
-    .vram-bar {
-      height: 100%; width: 0%;
-      background: linear-gradient(90deg, var(--green), var(--blue) 60%, var(--purple));
-      transition: width .35s ease;
+    .btn.sm { height: 24px; padding: 0 7px; font-size: 11px; border-radius: 4px; }
+    .btn.icon-sm { width: 25px; height: 25px; padding: 0; font-size: 12px; border-radius: 4px; }
+
+    /* ==================== 通用精密角标卡片 ==================== */
+    .panel {
+      position: relative;
+      background: linear-gradient(180deg, rgba(18, 22, 27, 0.94) 0%, rgba(11, 14, 18, 0.96) 100%);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: inset 0 1px 0 rgba(224, 199, 156, 0.08), 0 10px 28px -18px rgba(0, 0, 0, 0.85);
     }
-    .metrics-line { display: flex; flex-wrap: wrap; gap: 20px; font-size: 13px; color: var(--muted); }
-    .metrics-line strong { color: var(--text); font-weight: 600; }
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .chip {
-      font-size: 12px; padding: 4px 10px; border-radius: 8px;
-      background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.3); color: #dbeafe;
+    /* 四角 L 型 6px 精密角标 */
+    .panel::before, .panel::after {
+      content: "";
+      position: absolute; width: 7px; height: 7px; pointer-events: none;
+      border-color: rgba(198, 164, 108, 0.36); border-style: solid;
     }
-    .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
-    .grid-stats { display: grid; grid-template-columns: 1.6fr 1fr; gap: 14px; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-    @media (max-width: 1024px) {
-      .grid, .grid-stats, .grid-2 { grid-template-columns: 1fr; }
-      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .panel::before { top: -1px; left: -1px; border-width: 1px 0 0 1px; border-top-left-radius: 3px; }
+    .panel::after { bottom: -1px; right: -1px; border-width: 0 1px 1px 0; border-bottom-right-radius: 3px; }
+
+    .tab-panel { display: none; flex: 1; min-height: 0; }
+    .tab-panel.active { display: flex; flex-direction: column; gap: 12px; }
+
+    /* ==================== 16:9 横屏主驾驶舱布局 ==================== */
+    .cockpit {
+      display: grid;
+      grid-template-columns: minmax(0, 1.88fr) minmax(360px, 1fr);
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+      align-items: stretch;
     }
-    .kpi {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    @media (max-width: 1220px) {
+      .cockpit { grid-template-columns: 1fr; }
     }
-    .kpi .k-label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-    .kpi .k-val { font-size: 28px; font-weight: 700; margin: 6px 0 4px; letter-spacing: -0.5px; }
-    .kpi .k-sub { font-size: 12px; color: var(--muted); }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid rgba(37,45,61,0.72); vertical-align: middle; }
-    th { color: var(--muted); font-weight: 500; }
-    .empty { color: var(--muted); font-size: 12px; padding: 14px 0; text-align: center; }
-    .badge {
-      display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 11px;
-      background: #1e293b; color: #cbd5e1;
+
+    /* 左侧单一「全景硬件遥测」整合大卡片 */
+    .telemetry-master {
+      display: flex;
+      flex-direction: column;
+      padding: 14px 18px 16px;
+      gap: 0;
+      min-height: 0;
     }
-    .badge.requeue { background: rgba(168,85,247,0.2); color: #e9d5ff; }
-    .badge.running { background: rgba(59,130,246,0.22); color: #bfdbfe; }
-    .badge.wait { background: rgba(245,158,11,0.2); color: #fde68a; }
-    .badge.paused { background: rgba(148,163,184,0.2); color: #e2e8f0; }
-    .badge.ok { background: rgba(34,197,94,0.16); color: #86efac; }
-    .badge.err { background: rgba(239,68,68,0.18); color: #fca5a5; }
-    .preset-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-    .preset-btn.active { background: rgba(34,197,94,0.2); border-color: rgba(34,197,94,0.55); color: #bbf7d0; }
-    .rule-add { display: flex; gap: 8px; margin-top: 10px; }
-    input[type="text"], input[type="number"], select {
-      background: #090c12; color: var(--text); border: 1px solid var(--border);
-      border-radius: 7px; padding: 6px 8px; font-size: 12px;
+    .tm-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line-soft);
+      flex-wrap: nowrap;
     }
-    input[type="number"] { width: 72px; }
+    .tm-title {
+      display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600;
+      color: var(--fg); letter-spacing: 0.3px; white-space: nowrap;
+    }
+    .tm-title .accent-bar {
+      width: 3px; height: 14px; border-radius: 2px;
+      background: linear-gradient(180deg, var(--gold-hi), var(--gold-dim));
+    }
+    .tm-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
     .seg {
-      display: inline-flex; background: #0c1018; border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px;
+      display: inline-flex; background: #090b0e; border: 1px solid var(--line);
+      border-radius: 5px; padding: 2px; gap: 2px;
     }
-    .seg button { border: 0; background: transparent; padding: 4px 9px; font-size: 11px; color: var(--muted); border-radius: 6px; }
-    .seg button.active { background: var(--panel-2); color: var(--text); }
-    .toolbar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
-      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px;
+    .seg button {
+      border: 0; background: transparent; color: var(--fg-3); font-family: var(--sans);
+      font-size: 11px; padding: 3px 9px; border-radius: 3px; cursor: pointer; white-space: nowrap;
+      transition: color 0.14s, background 0.14s;
     }
-    .chart-box { width: 100%; height: 220px; position: relative; }
-    .donut-wrap { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; min-height: 190px; }
-    .legend { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
-    .legend-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .legend-left { display: flex; align-items: center; gap: 8px; overflow: hidden; }
-    .legend-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
-    .heatmap-grid { display: grid; grid-template-columns: 38px 1fr; gap: 6px; align-items: stretch; margin-top: 6px; }
-    .hm-ylabels { display: flex; flex-direction: column; justify-content: space-between; font-size: 10px; color: var(--muted); padding: 2px 0; }
-    .hm-cells { display: grid; gap: 2px; }
-    .hm-cell { border-radius: 2px; background: #1d2432; min-height: 10px; }
-    .events { max-height: 220px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-    .evt { padding: 5px 0; border-bottom: 1px dashed rgba(37,45,61,0.6); display: flex; gap: 10px; }
-    .evt .ts { color: var(--muted); white-space: nowrap; }
-    .evt.warn .msg { color: #fde68a; }
-    .evt.error .msg { color: #fca5a5; }
-    .hw-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 12px; }
-    .hw-item { background: #0d121c; border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
-    .hw-item .l { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
-    .hw-item .v { color: var(--text); font-weight: 600; word-break: break-word; }
-    /* ==================== 全景性能监控面板（仿图 1 风格，全中文） ==================== */
-    .perf-shell { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
-    .perf-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
-    .perf-title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .perf-title-row h2 { margin: 0; font-size: 15px; }
-    .perf-meta-bar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
-      padding: 8px 12px; background: #0d111a; border: 1px solid var(--border); border-radius: 9px;
-      font-size: 12px; color: var(--muted);
+    .seg button:hover { color: var(--fg); }
+    .seg button.active {
+      background: rgba(198, 164, 108, 0.16);
+      color: var(--gold-hi);
+      box-shadow: inset 0 0 0 1px rgba(198, 164, 108, 0.28);
     }
-    .perf-meta-bar strong { color: var(--text); }
-    .perf-sec-hdr {
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-      font-size: 12px; color: var(--muted);
+
+    /* Basalt 风三枚小六边形波浪脉冲 */
+    .hx-live { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #c7d689; white-space: nowrap; }
+    .hx-wave { display: inline-flex; gap: 2px; align-items: center; }
+    .hx-wave i {
+      width: 6px; height: 6px; display: block; background: var(--olive);
+      clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+      animation: hxPulse 1.5s ease-in-out infinite;
     }
-    .perf-sec-hdr .sec-name { font-weight: 700; color: var(--text); letter-spacing: 0.4px; margin-right: 8px; }
-    .perf-sec-hdr strong { color: var(--text); }
-    .gpu-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: #0c1018; }
-    .gpu-grid-tbl { width: 100%; border-collapse: collapse; min-width: 760px; }
-    .gpu-grid-tbl th {
-      font-size: 11px; color: var(--muted); font-weight: 500; text-align: left;
-      padding: 8px 12px; border-bottom: 1px solid var(--border); background: #101520;
+    .hx-wave i:nth-child(2) { animation-delay: 0.22s; }
+    .hx-wave i:nth-child(3) { animation-delay: 0.44s; }
+    .hx-wave.gold i { background: var(--gold); }
+    @keyframes hxPulse { 0%, 100% { opacity: 0.28; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.06); } }
+
+    /* 内部紧凑状态摘要条 */
+    .meta-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line-soft);
+      font-size: 11.5px; color: var(--fg-3);
+      flex-wrap: wrap;
     }
-    .gpu-grid-tbl td { padding: 8px 12px; border-bottom: 1px solid rgba(37,45,61,0.6); vertical-align: middle; }
-    .gpu-grid-tbl tr:last-child td { border-bottom: 0; }
-    .gpu-name-cell { width: 245px; }
-    .gpu-name-main { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-    .gpu-name-sub { font-size: 10px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; margin-top: 2px; }
-    .gpu-primary-tag {
-      font-size: 10px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; flex-shrink: 0;
-      background: rgba(59,130,246,0.2); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);
+    .meta-group { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .meta-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+    .meta-item strong { color: var(--fg); font-family: var(--mono); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .model-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 4px; font-size: 11px; font-family: var(--mono);
+      background: rgba(198, 164, 108, 0.1); border: 1px solid var(--line-gold); color: var(--gold-hi);
     }
-    .spark-val { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 4px; white-space: nowrap; }
-    .spark-val span { color: var(--muted); font-weight: 400; }
-    .spark-svg { display: block; width: 100%; height: 34px; background: #080b10; border-radius: 4px; }
-    .perf-box {
-      border: 1px solid var(--border); border-radius: 10px; background: #0c1018; padding: 10px 12px;
-      display: flex; flex-direction: column; gap: 6px;
+
+    /* 整合大卡内部分组区 */
+    .tm-group {
+      padding: 11px 0;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
     }
-    .cpu-heatmap-wrap { display: grid; grid-template-columns: 36px 1fr; gap: 6px; align-items: stretch; }
-    .cpu-hm-labels { display: flex; flex-direction: column; justify-content: space-between; font-size: 10px; color: var(--muted); }
-    .cpu-hm-canvas { width: 100%; height: 112px; display: block; border-radius: 4px; background: #14100d; }
-    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; box-shadow: 0 0 8px var(--green); }
+    .tm-group:last-child { border-bottom: 0; padding-bottom: 0; }
+    .tm-group.cpu-group { flex: 1.48; min-height: 240px; }
+    .tm-group.memnet-group { flex: 1; min-height: 158px; }
+    .grp-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 8px; font-size: 11.5px; color: var(--fg-3);
+    }
+    .grp-label {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 11.5px; font-weight: 600; color: var(--fg); letter-spacing: 0.5px; white-space: nowrap;
+    }
+    .grp-label .k { color: var(--gold); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; }
+    .grp-hdr strong { color: var(--fg); font-family: var(--mono); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    /* 分组 1：GPU 多卡 5 列遥测 */
+    .gpu-tbl { width: 100%; border-collapse: collapse; }
+    .gpu-tbl th {
+      font-size: 10.5px; color: var(--fg-3); font-weight: 500; text-align: left;
+      padding: 0 8px 6px 0; letter-spacing: 0.04em;
+    }
+    .gpu-tbl td {
+      padding: 6px 8px 6px 0;
+      border-top: 1px solid rgba(33, 38, 46, 0.65);
+      vertical-align: middle;
+    }
+    .gpu-tbl td:last-child, .gpu-tbl th:last-child { padding-right: 0; }
+    .gpu-id-col { width: 256px; max-width: 280px; }
+    .gpu-name {
+      display: flex; align-items: center; gap: 7px; white-space: nowrap;
+      font-size: 12.5px; font-weight: 600; color: var(--fg);
+    }
+    .gpu-tag {
+      font-size: 9.5px; padding: 1px 5px; border-radius: 3px; white-space: nowrap; flex-shrink: 0;
+      border: 1px solid var(--line-gold); color: var(--gold-hi); background: rgba(198, 164, 108, 0.1);
+    }
+    .gpu-pci {
+      font-family: var(--mono); font-size: 10px; color: var(--fg-3); margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 268px;
+    }
+    .sp-val {
+      font-family: var(--mono); font-variant-numeric: tabular-nums;
+      font-size: 12.5px; font-weight: 600; color: var(--fg); margin-bottom: 3px; white-space: nowrap;
+    }
+    .sp-val small { font-size: 10.5px; font-weight: 400; color: var(--fg-3); }
+    .sp-svg {
+      display: block; width: 100%; height: 42px;
+      border-radius: 3px; background: rgba(6, 8, 11, 0.72);
+    }
+
+    /* 分组 2：CPU 曲线 + Basalt 蜂巢六边形晶格并排（16:9 横屏黄金比例） */
+    .cpu-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.32fr) minmax(280px, 1fr);
+      gap: 16px;
+      align-items: stretch;
+      flex: 1;
+      min-height: 0;
+    }
+    @media (max-width: 900px) { .cpu-split { grid-template-columns: 1fr; } }
+    .cpu-curve-box {
+      display: flex; flex-direction: column; gap: 4px;
+      background: rgba(6, 8, 11, 0.65); border: 1px solid var(--line-soft);
+      border-radius: 6px; padding: 10px 12px 8px;
+      min-height: 210px;
+    }
+    .cpu-curve-svg { width: 100%; flex: 1; min-height: 170px; position: relative; }
+    .hex-stage {
+      position: relative;
+      background: #080a0d;
+      border: 1px solid var(--line-soft);
+      border-radius: 6px;
+      overflow: hidden;
+      min-height: 210px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .hex-canvas { width: 100%; height: 100%; min-height: 210px; display: block; cursor: crosshair; }
+    .hex-hud {
+      position: absolute; top: 8px; left: 10px; right: 10px;
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 10.5px; font-family: var(--mono); color: var(--fg-2); pointer-events: none;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+    }
+    .hex-hud strong { color: var(--gold-hi); }
+
+    /* 分组 3：内存 & 网络 50/50 */
+    .mem-net-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      flex: 1;
+      min-height: 0;
+    }
+    @media (max-width: 820px) { .mem-net-split { grid-template-columns: 1fr; } }
+    .sub-metric-box {
+      display: flex;
+      flex-direction: column;
+      background: rgba(6, 8, 11, 0.62);
+      border: 1px solid var(--line-soft);
+      border-radius: 6px;
+      padding: 10px 12px 8px;
+      min-height: 142px;
+    }
+    .sub-metric-svg { width: 100%; flex: 1; min-height: 98px; display: block; position: relative; }
+    .axis-y {
+      position: absolute; left: 0; top: 4px; bottom: 4px; width: 52px;
+      display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end;
+      padding-right: 6px; pointer-events: none;
+      font-size: 9.5px; font-family: var(--mono); color: var(--fg-3); line-height: 1;
+    }
+    .axis-y.wide { width: 66px; }
+    .plot-area { position: absolute; top: 0; bottom: 0; right: 0; left: 52px; }
+    .plot-area.wide { left: 66px; }
+    .sub-foot {
+      display: flex; justify-content: space-between; gap: 10px;
+      font-size: 10.5px; color: var(--fg-2); font-family: var(--mono); margin-top: 6px;
+    }
+
+    /* ==================== 右侧调度与控制列 ==================== */
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+    }
+    .side-card {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+    }
+    .side-card.grow { flex: 1; }
+    .side-card.rules-card { flex: 1.35; min-height: 240px; }
+    .side-card.events-card { flex: 1; min-height: 180px; padding-bottom: 14px; }
+    .sc-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12.5px; font-weight: 600; color: var(--fg);
+      padding-bottom: 6px; border-bottom: 1px solid var(--line-soft);
+    }
+    .sc-hdr .meta { font-size: 11px; color: var(--fg-3); font-weight: 400; font-family: var(--mono); }
+
+    /* 队列列表 */
+    .q-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 190px; }
+    .q-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      padding: 7px 9px;
+      border-radius: 5px;
+      background: rgba(8, 10, 14, 0.78);
+      border: 1px solid var(--line-soft);
+    }
+    .q-main { min-width: 0; }
+    .q-line1 { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg); }
+    .q-line2 { font-size: 10.5px; color: var(--fg-3); font-family: var(--mono); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .q-ops { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 500; white-space: nowrap;
+      border: 1px solid var(--line); background: #141920; color: var(--fg-2);
+    }
+    .badge.run { border-color: rgba(157, 175, 85, 0.4); background: var(--olive-soft); color: #c7d689; }
+    .badge.wait { border-color: rgba(217, 138, 78, 0.4); background: rgba(217, 138, 78, 0.14); color: #efb683; }
+    .badge.rq { border-color: rgba(110, 156, 201, 0.4); background: var(--steel-soft); color: #a7c9ea; }
+    .badge.paused { border-color: var(--line); color: var(--fg-3); }
+    .badge.ok { border-color: rgba(157, 175, 85, 0.35); background: var(--olive-soft); color: #c7d689; }
+    .badge.err { border-color: rgba(217, 87, 112, 0.4); background: var(--garnet-soft); color: #f1a0b0; }
+
+    /* 优先级细轨滑块（香槟金拉丝金属质感） */
+    .preset-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .preset-seg button {
+      height: 28px; border-radius: 5px; border: 1px solid var(--line);
+      background: #0b0e12; color: var(--fg-2); font-size: 11.5px; cursor: pointer; white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .preset-seg button:hover { border-color: var(--line-gold); color: var(--fg); }
+    .preset-seg button.active {
+      border-color: var(--line-gold-strong);
+      background: linear-gradient(180deg, rgba(198, 164, 108, 0.16), rgba(198, 164, 108, 0.05));
+      color: var(--gold-hi);
+      box-shadow: inset 0 1px 0 rgba(224, 199, 156, 0.2);
+    }
+    .rules-scroll {
+      flex: 1; min-height: 140px; max-height: 360px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 6px; padding-right: 4px; padding-bottom: 14px;
+      -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+    }
+    .rule-item {
+      display: grid; grid-template-columns: minmax(86px, 115px) 1fr 42px 22px; gap: 8px; align-items: center;
+      font-size: 11.5px; padding: 2px 0;
+    }
+    .rule-name { color: var(--fg-2); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    input[type="range"].gold-slider {
+      -webkit-appearance: none; appearance: none; width: 100%; height: 3px; border-radius: 2px;
+      background: #232933; outline: none; cursor: pointer;
+    }
+    input[type="range"].gold-slider::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 10px; height: 12px; border-radius: 2px;
+      background: linear-gradient(180deg, var(--gold-hi), var(--gold));
+      border: 1px solid #3a2e1c; box-shadow: 0 0 6px rgba(198, 164, 108, 0.4);
+    }
+    .rule-num {
+      width: 42px; height: 22px; text-align: right; font-family: var(--mono); font-size: 11px;
+      background: #090b0e; border: 1px solid var(--line); border-radius: 3px; color: var(--gold-hi); padding: 0 4px;
+    }
+    .rule-del {
+      width: 22px; height: 22px; border: 0; background: transparent; color: var(--fg-3); cursor: pointer; font-size: 12px; border-radius: 3px;
+    }
+    .rule-del:hover { color: #f1a0b0; background: var(--garnet-soft); }
+    .rule-add { display: flex; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+    .inp {
+      background: #090b0e; border: 1px solid var(--line); border-radius: 5px;
+      color: var(--fg); font-size: 11.5px; padding: 0 8px; height: 27px; outline: none;
+    }
+    .inp:focus { border-color: var(--line-gold-strong); }
+
+    /* P0 触发源 & 事件流 */
+    .p0-strip { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--fg-3); }
+    .evt-list { flex: 1; min-height: 110px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px; font-family: var(--mono); font-size: 10.5px; }
+    .evt-row { display: grid; grid-template-columns: 58px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px dashed rgba(33, 38, 46, 0.72); line-height: 1.45; }
+    .evt-ts { color: #a78c5d; }
+    .evt-msg { color: var(--fg-2); word-break: break-word; }
+    .evt-row.warn .evt-msg { color: #e8b583; }
+    .evt-row.error .evt-msg { color: #f1a0b0; }
+    .empty { font-size: 11.5px; color: var(--fg-3); text-align: center; padding: 14px 0; }
+
+    /* ==================== 页签二：用量与性能统计（同套香槟金玄武岩风） ==================== */
+    .analytics-bar {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; flex-wrap: wrap;
+    }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 980px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi { padding: 14px 16px; }
+    .kpi-l { font-size: 11px; color: var(--fg-3); display: flex; align-items: center; gap: 6px; }
+    .kpi-v { font-size: 26px; font-weight: 600; font-family: var(--mono); color: var(--gold-hi); margin: 5px 0 3px; }
+    .kpi-s { font-size: 11.5px; color: var(--fg-3); }
+    .an-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 12px; flex: 1.1; min-height: 270px; }
+    .an-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; min-height: 260px; }
+    @media (max-width: 1024px) { .an-grid, .an-grid-2 { grid-template-columns: 1fr; } }
+    .an-card { padding: 14px 16px; display: flex; flex-direction: column; min-height: 0; }
+    .an-card h3 { margin: 0 0 10px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0; }
+    .chart-box { width: 100%; flex: 1; min-height: 220px; }
+    .donut-wrap { display: flex; align-items: center; gap: 22px; flex: 1; min-height: 200px; flex-wrap: nowrap; }
+    @media (max-width: 1100px) { .donut-wrap { flex-wrap: wrap; } }
+    .legend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; font-size: 12px; }
+    .legend-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-width: 0; }
+    .legend-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+    .legend-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+    .legend-val { white-space: nowrap; flex-shrink: 0; color: var(--fg-2); font-family: var(--mono); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .hm-wrap { display: flex; flex-direction: column; flex: 1; min-height: 200px; }
+    .hm-grid { display: grid; grid-template-columns: 38px 1fr; gap: 6px; margin-top: 6px; flex: 1; min-height: 170px; }
+    .hm-y { display: flex; flex-direction: column; justify-content: space-between; font-size: 10px; color: var(--fg-3); font-family: var(--mono); }
+    .hm-cells { display: grid; gap: 2px; height: 100%; }
+    .hm-cell { border-radius: 2px; min-height: 6px; background: #161b22; }
+    table.data-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.data-tbl th { text-align: left; padding: 8px 6px; color: var(--fg-3); font-weight: 500; border-bottom: 1px solid var(--line); }
+    table.data-tbl td { padding: 8px 6px; border-bottom: 1px solid rgba(33, 38, 46, 0.7); font-family: var(--mono); font-size: 11.5px; }
+    .hw-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 980px) { .hw-grid { grid-template-columns: repeat(2, 1fr); } }
+    .hw-item { background: #090b0f; border: 1px solid var(--line-soft); border-radius: 6px; padding: 10px 12px; }
+    .hw-item .l { font-size: 10.5px; color: var(--fg-3); margin-bottom: 4px; }
+    .hw-item .v { font-size: 12.5px; color: var(--fg); font-family: var(--mono); }
+
+    /* Toast */
     .toast {
-      position: fixed; bottom: 18px; right: 18px; background: #1e293b; border: 1px solid var(--blue);
-      color: var(--text); padding: 8px 14px; border-radius: 10px; font-size: 12px; opacity: 0;
-      transition: opacity .2s; pointer-events: none; z-index: 99;
+      position: fixed; bottom: 18px; right: 18px; z-index: 99;
+      background: #141820; border: 1px solid var(--line-gold-strong); color: var(--gold-hi);
+      padding: 8px 14px; border-radius: 6px; font-size: 12px; opacity: 0; pointer-events: none;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65); transition: opacity 0.18s;
     }
     .toast.show { opacity: 1; }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-thumb { background: #2a313b; border-radius: 3px; }
   </style>
 </head>
 <body>
-<div class="container">
-  <header>
+<div class="shell">
+  <!-- ==================== 顶栏（54px 单行不折行） ==================== -->
+  <header class="topbar">
     <div class="brand">
-      <div>
-        <h1>Gods GPU Orchestrator</h1>
-        <div class="sub">通用 GPU 统一调度网关 (:9000) · 已聚合 llama-swap (:9001) 统计数据</div>
-      </div>
-      <span id="statusPill" class="pill">● 空闲就绪</span>
-      <div class="nav-tabs">
-        <button class="nav-tab active" data-tab="dispatch" onclick="switchTab('dispatch')">实时调度</button>
-        <button class="nav-tab" data-tab="analytics" onclick="switchTab('analytics')">用量与性能统计</button>
-      </div>
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="none">
+        <polygon points="16,2 28,9 28,23 16,30 4,23 4,9" stroke="#c6a46c" stroke-width="1.6" fill="rgba(198,164,108,0.08)"/>
+        <polygon points="16,8 22.8,12 22.8,20 16,24 9.2,20 9.2,12" stroke="#e0c79c" stroke-width="1" fill="rgba(198,164,108,0.16)"/>
+        <circle cx="16" cy="16" r="2.6" fill="#e0c79c"/>
+      </svg>
+      <h1>Gods GPU Orchestrator</h1>
+      <span id="statusPill" class="status-pill"><span class="s-dot"></span><span>空闲就绪</span></span>
     </div>
-    <div class="actions">
-      <button class="warn" onclick="apiPost('/api/gate/pause', {}, '已暂停 AI 并释放显存')">暂停 AI 并释放显存</button>
-      <button class="primary" onclick="apiPost('/api/gate/resume', {}, '已恢复调度')">恢复调度</button>
-      <button class="danger" onclick="apiPost('/api/gate/unload', {}, '已触发全量卸载')">立即全量卸载</button>
-      <a href="/comfyui/" target="_blank" style="text-decoration:none"><button>打开 ComfyUI</button></a>
+
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="dispatch" onclick="switchTab('dispatch')">实时调度</button>
+      <button class="nav-tab" data-tab="analytics" onclick="switchTab('analytics')">用量与性能统计</button>
+    </nav>
+
+    <div class="top-actions">
+      <button class="btn" onclick="apiPost('/api/gate/pause', {}, '已暂停 AI 并释放显存')">暂停释放</button>
+      <button class="btn gold" onclick="apiPost('/api/gate/resume', {}, '已恢复调度')">恢复</button>
+      <button class="btn danger" onclick="apiPost('/api/gate/unload', {}, '已触发全量卸载')">全量卸载</button>
+      <a class="btn gold" href="/comfyui/" target="_blank">ComfyUI</a>
     </div>
   </header>
 
-  <!-- ==================== 视图一：实时调度 ==================== -->
-  <div id="tab-dispatch" class="tab-panel active">
-    <section class="card perf-shell">
-      <div class="perf-top">
-        <div class="perf-title-row">
-          <h2>实时性能监控（GPU / CPU / 内存 / 网络）</h2>
-          <span id="perfTimeStamp" style="font-size:12px;color:var(--muted)">等待采样…</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <div class="seg" id="perfWinSeg">
-            <button data-pwin="5m" onclick="setPerfWindow('5m')">5分钟</button>
-            <button class="active" data-pwin="15m" onclick="setPerfWindow('15m')">15分钟</button>
-            <button data-pwin="1h" onclick="setPerfWindow('1h')">1小时</button>
+  <!-- ==================== 视图一：16:9 横屏驾驶舱 ==================== -->
+  <main id="tab-dispatch" class="tab-panel active">
+    <div class="cockpit">
+      <!-- 左侧：唯一一张「全景硬件遥测」整合大卡片 -->
+      <section class="panel telemetry-master">
+        <div class="tm-head">
+          <div class="tm-title">
+            <span class="accent-bar"></span>
+            <span>全景硬件遥测</span>
+            <span id="perfTimeStamp" class="mono" style="font-size:11px;color:var(--fg-3);font-weight:400">等待采样…</span>
           </div>
-          <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#bbf7d0"><span class="live-dot"></span>实时</span>
-        </div>
-      </div>
-
-      <!-- 调度与驻留模型状态条 -->
-      <div class="perf-meta-bar">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span>驻留模型:</span>
-          <div id="modelsChips" class="chips" style="margin-top:0"></div>
-        </div>
-        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-          <span>冷却倒计时: <strong id="cooldownText">0 s</strong></span>
-          <span>触发原因: <strong id="triggerText">无</strong></span>
-          <span id="scanInfo">已自动扫描游戏目录: -</span>
-        </div>
-      </div>
-
-      <!-- GPU 全景表（5 列迷你面积折线） -->
-      <div class="perf-sec-hdr">
-        <div><span class="sec-name">GPU</span><span id="gpuSummaryText">-</span></div>
-        <span style="font-size:11px;color:var(--muted)">数据来自 llama-swap 原生性能采样（离线自动回退至 nvidia-smi）</span>
-      </div>
-      <div class="gpu-table-wrap">
-        <table class="gpu-grid-tbl">
-          <thead>
-            <tr>
-              <th>设备</th>
-              <th>利用率 %</th>
-              <th>显存</th>
-              <th>功耗 W</th>
-              <th>温度 °C</th>
-              <th>风扇 %</th>
-            </tr>
-          </thead>
-          <tbody id="gpuPerfRows">
-            <tr><td colspan="6" class="empty">等待 GPU 采样数据…</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- CPU 24 核：平均/最忙双折线 + 热力矩阵 -->
-      <div class="perf-box">
-        <div class="perf-sec-hdr">
-          <div><span class="sec-name">CPU</span><span id="cpuSummaryText">-</span></div>
-          <div style="font-size:11px;display:flex;gap:12px">
-            <span><span class="dot" style="background:#38bdf8"></span> 平均</span>
-            <span><span class="dot" style="background:#818cf8"></span> 最忙核心</span>
+          <div class="tm-right">
+            <div class="seg" id="perfWinSeg">
+              <button data-pwin="5m" onclick="setPerfWindow('5m')">5分钟</button>
+              <button class="active" data-pwin="15m" onclick="setPerfWindow('15m')">15分钟</button>
+              <button data-pwin="1h" onclick="setPerfWindow('1h')">1小时</button>
+            </div>
+            <span class="hx-live"><span class="hx-wave"><i></i><i></i><i></i></span>实时</span>
           </div>
         </div>
-        <div id="cpuLinesBox" style="width:100%;height:56px"></div>
-        <div class="cpu-heatmap-wrap">
-          <div class="cpu-hm-labels"><span id="cpuLblTop">核心 0</span><span id="cpuLblBot">23</span></div>
-          <canvas id="cpuHeatmapCanvas" class="cpu-hm-canvas"></canvas>
+
+        <!-- 驻留模型与仲裁摘要条 -->
+        <div class="meta-strip">
+          <div class="meta-group">
+            <span>驻留模型</span>
+            <span id="modelsChips" style="display:inline-flex;gap:6px;flex-wrap:wrap"></span>
+          </div>
+          <div class="meta-group">
+            <span class="meta-item">冷却 <strong id="cooldownText">0s</strong></span>
+            <span class="meta-item">触发 <strong id="triggerText">无</strong></span>
+            <span class="meta-item">自动识别游戏 <strong id="scanCount">-</strong></span>
+          </div>
         </div>
-      </div>
 
-      <!-- 内存全宽面积图 -->
-      <div class="perf-box">
-        <div class="perf-sec-hdr">
-          <div><span class="sec-name">内存</span><span id="memSummaryText">-</span></div>
-          <div id="memLegendText" style="font-size:11px;color:var(--muted)">-</div>
-        </div>
-        <div id="memAreaBox" style="width:100%;height:78px"></div>
-      </div>
-
-      <!-- 网络上下双极速率图 -->
-      <div class="perf-box">
-        <div class="perf-sec-hdr">
-          <div><span class="sec-name">网络</span><span id="netSummaryText">-</span></div>
-          <div id="netLegendText" style="font-size:11px;color:var(--muted)">-</div>
-        </div>
-        <div id="netAreaBox" style="width:100%;height:78px"></div>
-      </div>
-    </section>
-
-    <div class="grid">
-      <section class="card">
-        <h2>
-          <span>实时在途与等待队列</span>
-          <span id="queueCount" class="sub" style="font-weight:400;color:var(--muted)">在途 0 / 等待 0</span>
-        </h2>
-        <table>
-          <thead><tr><th>状态</th><th>Agent</th><th>模型</th><th>权重</th><th>等待</th><th>操作</th></tr></thead>
-          <tbody id="queueBody"></tbody>
-        </table>
-        <div id="queueEmpty" class="empty">当前没有在途或排队中的任务</div>
-      </section>
-
-      <section class="card">
-        <h2><span>场景预设与客户端优先级（实时写盘生效）</span></h2>
-        <div id="presetRow" class="preset-row"></div>
-        <div style="max-height:310px;overflow-y:auto">
-          <table>
-            <thead><tr><th>客户端 / Agent</th><th>权重</th><th>操作</th></tr></thead>
-            <tbody id="rulesBody"></tbody>
+        <!-- 分组 1：GPU 多卡遥测 -->
+        <div class="tm-group">
+          <div class="grp-hdr">
+            <span class="grp-label"><span class="k">01</span>GPU 多卡遥测</span>
+            <span id="gpuSummaryText">-</span>
+          </div>
+          <table class="gpu-tbl">
+            <thead>
+              <tr>
+                <th>设备节点</th>
+                <th>利用率 %</th>
+                <th>显存</th>
+                <th>功耗 W</th>
+                <th>温度 °C</th>
+                <th>风扇 %</th>
+              </tr>
+            </thead>
+            <tbody id="gpuPerfRows">
+              <tr><td colspan="6" class="empty">正在采集 GPU 遥测…</td></tr>
+            </tbody>
           </table>
         </div>
-        <div class="rule-add">
-          <input id="newAgent" type="text" placeholder="新增客户端标识 (如 my-agent)" style="flex:1" />
-          <input id="newWeight" type="number" value="80" />
-          <button class="primary" onclick="addRule()">新增/更新</button>
+
+        <!-- 分组 2：CPU 曲线 + Basalt 风玄武岩六边形蜂巢晶格 -->
+        <div class="tm-group cpu-group">
+          <div class="grp-hdr">
+            <span class="grp-label"><span class="k">02</span>CPU 多核热力遥测</span>
+            <span id="cpuSummaryText">-</span>
+          </div>
+          <div class="cpu-split">
+            <div class="cpu-curve-box">
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--fg-3);margin-bottom:2px">
+                <span>负载趋势曲线（0–100%）</span>
+                <span style="display:inline-flex;gap:10px">
+                  <span><span class="dot" style="background:var(--gold)"></span> 平均</span>
+                  <span><span class="dot" style="background:var(--steel)"></span> 最忙核心</span>
+                </span>
+              </div>
+              <div id="cpuLinesBox" class="cpu-curve-svg"></div>
+            </div>
+            <div class="hex-stage">
+              <div class="hex-hud">
+                <span>玄武岩蜂巢晶格 · <strong id="hexCoreCount">-</strong> 核</span>
+                <span id="hexHoverInfo">悬停查看核心</span>
+              </div>
+              <canvas id="hexCanvas" class="hex-canvas"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- 分组 3：系统内存 & 网络双向速率 -->
+        <div class="tm-group memnet-group">
+          <div class="mem-net-split">
+            <div class="sub-metric-box">
+              <div class="grp-hdr" style="margin-bottom:4px">
+                <span class="grp-label"><span class="k">03</span>系统内存</span>
+                <span id="memSummaryText">-</span>
+              </div>
+              <div id="memAreaBox" class="sub-metric-svg"></div>
+              <div id="memLegendText" class="sub-foot"><span>-</span><span>-</span></div>
+            </div>
+            <div class="sub-metric-box">
+              <div class="grp-hdr" style="margin-bottom:4px">
+                <span class="grp-label"><span class="k">04</span>网络双向速率</span>
+                <span id="netSummaryText">-</span>
+              </div>
+              <div id="netAreaBox" class="sub-metric-svg"></div>
+              <div id="netLegendText" class="sub-foot"><span>-</span><span>-</span></div>
+            </div>
+          </div>
         </div>
       </section>
+
+      <!-- 右侧：队列 + 场景预设/权重 + P0 触发源/仲裁事件流 -->
+      <aside class="side-col">
+        <section class="panel side-card">
+          <div class="sc-hdr">
+            <span>实时在途与等待队列</span>
+            <span id="queueCount" class="meta">在途 0 / 等待 0</span>
+          </div>
+          <div id="queueList" class="q-list"></div>
+          <div id="queueEmpty" class="empty">当前无在途或排队任务</div>
+        </section>
+
+        <section class="panel side-card rules-card">
+          <div class="sc-hdr">
+            <span>场景预设与客户端优先级</span>
+            <span id="rulesMeta" class="meta">即时写盘</span>
+          </div>
+          <div id="presetRow" class="preset-seg"></div>
+          <div id="rulesList" class="rules-scroll"></div>
+          <div class="rule-add">
+            <input id="newAgent" class="inp" type="text" placeholder="新增客户端标识 (如 obsidian)" style="flex:1" />
+            <input id="newWeight" class="inp mono" type="number" value="80" style="width:62px" />
+            <button class="btn gold sm" style="height:27px;padding:0 10px" onclick="addRule()">添加</button>
+          </div>
+        </section>
+
+        <section class="panel side-card events-card">
+          <div class="sc-hdr">
+            <span>P0 触发源与仲裁事件流</span>
+            <span class="meta">实时环形缓冲</span>
+          </div>
+          <div id="triggersBox" class="p0-strip">当前无 P0 抢占进程</div>
+          <div id="eventsBox" class="evt-list"></div>
+        </section>
+      </aside>
     </div>
+  </main>
 
-    <div class="grid">
-      <section class="card">
-        <h2><span>P0 抢占触发源与最近任务</span></h2>
-        <div id="triggersBox" class="empty">当前无 P0 抢占进程</div>
-        <table style="margin-top:10px">
-          <thead><tr><th>任务</th><th>Agent</th><th>模型</th><th>状态</th><th>抢占次</th></tr></thead>
-          <tbody id="recentBody"></tbody>
-        </table>
-      </section>
-
-      <section class="card">
-        <h2><span>仲裁事件日志</span></h2>
-        <div id="eventsBox" class="events"></div>
-      </section>
-    </div>
-  </div>
-
-  <!-- ==================== 视图二：用量与性能统计（中文聚合） ==================== -->
-  <div id="tab-analytics" class="tab-panel">
-    <div class="toolbar">
+  <!-- ==================== 视图二：用量与性能统计（统一香槟金玄武岩风） ==================== -->
+  <main id="tab-analytics" class="tab-panel">
+    <div class="panel analytics-bar">
       <div class="seg" id="subTabSeg">
         <button class="active" data-sub="graphs" onclick="switchSubTab('graphs')">图表总览</button>
         <button data-sub="table" onclick="switchSubTab('table')">请求明细</button>
-        <button data-sub="perf" onclick="switchSubTab('perf')">硬件与性能</button>
+        <button data-sub="hw" onclick="switchSubTab('hw')">主机硬件</button>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <div class="seg" id="winSeg">
@@ -378,105 +746,62 @@
           <button class="active" data-win="7d" onclick="setWindow('7d')">7天</button>
           <button data-win="30d" onclick="setWindow('30d')">30天</button>
         </div>
-        <select id="modelFilter" onchange="refreshAnalytics()">
+        <select id="modelFilter" class="inp" onchange="refreshAnalytics()">
           <option value="">全部模型</option>
         </select>
-        <button class="sm" onclick="refreshAnalytics()">刷新</button>
+        <button class="btn sm" style="height:27px" onclick="refreshAnalytics()">刷新</button>
       </div>
     </div>
 
-    <!-- KPI 卡片（全中文） -->
     <div class="kpi-grid">
-      <div class="kpi">
-        <div class="k-label"><span class="dot" style="background:var(--blue)"></span>请求总数</div>
-        <div class="k-val" id="kpiReq">0</div>
-        <div class="k-sub" id="kpiReqSub">0 次 HTTP 错误</div>
-      </div>
-      <div class="kpi">
-        <div class="k-label"><span class="dot" style="background:var(--blue)"></span>输入 Token</div>
-        <div class="k-val" id="kpiIn">0</div>
-        <div class="k-sub" id="kpiInSub">含缓存复用 · 提示速度 0 t/s</div>
-      </div>
-      <div class="kpi">
-        <div class="k-label"><span class="dot" style="background:var(--teal)"></span>缓存 Token</div>
-        <div class="k-val" id="kpiCache">0</div>
-        <div class="k-sub" id="kpiCacheSub">命中率 0%</div>
-      </div>
-      <div class="kpi">
-        <div class="k-label"><span class="dot" style="background:var(--amber)"></span>输出 Token</div>
-        <div class="k-val" id="kpiOut">0</div>
-        <div class="k-sub" id="kpiOutSub">平均生成 0 t/s</div>
-      </div>
+      <div class="panel kpi"><div class="kpi-l"><span class="dot" style="background:var(--gold)"></span>请求总数</div><div class="kpi-v" id="kpiReq">0</div><div class="kpi-s" id="kpiReqSub">0 次 HTTP 错误</div></div>
+      <div class="panel kpi"><div class="kpi-l"><span class="dot" style="background:var(--steel)"></span>输入 Token</div><div class="kpi-v" id="kpiIn">0</div><div class="kpi-s" id="kpiInSub">提示速度 0 t/s</div></div>
+      <div class="panel kpi"><div class="kpi-l"><span class="dot" style="background:var(--cache-gold)"></span>缓存 Token</div><div class="kpi-v" id="kpiCache">0</div><div class="kpi-s" id="kpiCacheSub">命中率 0%</div></div>
+      <div class="panel kpi"><div class="kpi-l"><span class="dot" style="background:var(--ember)"></span>输出 Token</div><div class="kpi-v" id="kpiOut">0</div><div class="kpi-s" id="kpiOutSub">平均生成 0 t/s</div></div>
     </div>
 
-    <!-- 子视图：图表总览 -->
-    <div id="sub-graphs" style="display:flex;flex-direction:column;gap:14px">
-      <div class="grid-stats">
-        <section class="card">
-          <h2>
+    <div id="sub-graphs" style="display:flex;flex-direction:column;gap:12px;flex:1;min-height:0">
+      <div class="an-grid">
+        <section class="panel an-card">
+          <h3>
             <span>Token 用量趋势</span>
-            <div class="seg" id="tokModeSeg">
+            <span class="seg" id="tokModeSeg">
               <button class="active" data-mode="total" onclick="setTokMode('total')">总量</button>
-              <button data-mode="rate" onclick="setTokMode('rate')">速度 (t/s)</button>
-            </div>
-          </h2>
-          <div style="font-size:11px;color:var(--muted);margin-bottom:6px;display:flex;gap:12px">
-            <span><span class="dot" style="background:var(--blue)"></span> 未缓存输入</span>
-            <span><span class="dot" style="background:var(--amber)"></span> 输出 Token</span>
-            <span><span class="dot" style="background:var(--teal)"></span> 缓存命中率</span>
-          </div>
+              <button data-mode="rate" onclick="setTokMode('rate')">速度 t/s</button>
+            </span>
+          </h3>
           <div id="tokChart" class="chart-box"></div>
         </section>
-
-        <section class="card">
-          <h2><span>模型用量占比</span></h2>
+        <section class="panel an-card">
+          <h3><span>模型用量占比</span></h3>
           <div id="modelDonut" class="donut-wrap"></div>
         </section>
       </div>
-
-      <div class="grid-2">
-        <section class="card">
-          <h2>
+      <div class="an-grid-2">
+        <section class="panel an-card">
+          <h3>
             <span>Token 活跃热力图（日期 × 小时）</span>
-            <div class="seg" id="hmModeSeg">
+            <span class="seg" id="hmModeSeg">
               <button class="active" data-mode="total" onclick="setHmMode('total')">总计</button>
               <button data-mode="input" onclick="setHmMode('input')">输入</button>
               <button data-mode="output" onclick="setHmMode('output')">输出</button>
-            </div>
-          </h2>
-          <div id="heatmapBox"></div>
+            </span>
+          </h3>
+          <div id="heatmapBox" class="hm-wrap"></div>
         </section>
-
-        <section class="card">
-          <h2>
-            <span>请求量趋势</span>
-            <span id="latencyHint" style="font-size:11px;font-weight:400;color:var(--muted)">P50: - ms · P95: - ms</span>
-          </h2>
-          <div style="font-size:11px;color:var(--muted);margin-bottom:6px;display:flex;gap:12px">
-            <span><span class="dot" style="background:var(--blue)"></span> 正常请求</span>
-            <span><span class="dot" style="background:var(--red)"></span> HTTP 错误</span>
-          </div>
+        <section class="panel an-card">
+          <h3><span>请求量趋势</span><span id="latencyHint" class="mono" style="font-size:11px;color:var(--fg-3);font-weight:400">P50: - ms · P95: - ms</span></h3>
           <div id="reqChart" class="chart-box"></div>
         </section>
       </div>
     </div>
 
-    <!-- 子视图：请求明细 -->
     <div id="sub-table" style="display:none">
-      <section class="card">
-        <h2>
-          <span>最近推理与向量请求明细</span>
-          <span id="actTotal" style="font-size:12px;font-weight:400;color:var(--muted)">共 0 条</span>
-        </h2>
+      <section class="panel an-card">
+        <h3><span>最近调用明细</span><span id="actTotal" class="mono" style="font-size:11px;color:var(--fg-3);font-weight:400">共 0 条</span></h3>
         <div style="overflow-x:auto">
-          <table>
-            <thead>
-              <tr>
-                <th>时间</th><th>模型</th><th>任务类型</th><th>状态</th>
-                <th>输入</th><th>缓存</th><th>输出</th><th>思考</th>
-                <th>生成速度</th><th>耗时</th>
-              </tr>
-            </thead>
+          <table class="data-tbl">
+            <thead><tr><th>时间</th><th>模型</th><th>任务</th><th>状态</th><th>输入</th><th>缓存</th><th>输出</th><th>思考</th><th>速度</th><th>耗时</th></tr></thead>
             <tbody id="actBody"></tbody>
           </table>
         </div>
@@ -484,35 +809,19 @@
       </section>
     </div>
 
-    <!-- 子视图：硬件与性能 -->
-    <div id="sub-perf" style="display:none;flex-direction:column;gap:14px">
-      <div class="grid-2">
-        <section class="card">
-          <h2><span>主 GPU 利用率与显存曲线</span><span id="perfGpuNow" style="font-size:12px;font-weight:400;color:var(--muted)">-</span></h2>
-          <div id="gpuPerfChart" class="chart-box"></div>
-        </section>
-        <section class="card">
-          <h2><span>GPU 温度与功耗曲线</span><span id="perfThermNow" style="font-size:12px;font-weight:400;color:var(--muted)">-</span></h2>
-          <div id="thermPerfChart" class="chart-box"></div>
-        </section>
-      </div>
-      <div class="grid-2">
-        <section class="card">
-          <h2><span>CPU 平均利用率与系统内存</span><span id="perfSysNow" style="font-size:12px;font-weight:400;color:var(--muted)">-</span></h2>
-          <div id="cpuPerfChart" class="chart-box"></div>
-        </section>
-        <section class="card">
-          <h2><span>主机硬件规格摘要</span></h2>
-          <div id="hwBox" class="hw-kv"></div>
-        </section>
-      </div>
+    <div id="sub-hw" style="display:none">
+      <section class="panel an-card">
+        <h3><span>主机硬件规格摘要</span></h3>
+        <div id="hwBox" class="hw-grid"></div>
+      </section>
     </div>
-  </div>
+  </main>
 </div>
+
 <div id="toast" class="toast"></div>
 
 <script>
-const COLORS = ['#3b82f6', '#2dd4bf', '#f59e0b', '#a855f7', '#22c55e', '#f43f5e', '#38bdf8', '#fb923c'];
+const CHART_COLORS = ['#c6a46c', '#6e9cc9', '#9daf55', '#d98a4e', '#a98fd6', '#d95770'];
 const toastEl = document.getElementById('toast');
 let activeTab = 'dispatch';
 let activeSub = 'graphs';
@@ -522,6 +831,18 @@ let tokMode = 'total';
 let hmMode = 'total';
 let lastMetrics = null;
 let lastFallbackGpu = null;
+// llama-swap 待机暂停 nvidia-smi 期间，由前端维护 gpu-gate 直采短窗口历史曲线
+const GPU_FB_HIST = { util: [], used: [], temp: [], maxLen: 60 };
+
+function pickPrimaryAccelerator(hw) {
+  const accs = (hw && Array.isArray(hw.accelerators)) ? hw.accelerators : [];
+  const real = accs.filter(a => {
+    const m = String(a.model || '').toLowerCase();
+    return m && !m.includes('basic render') && !m.includes('virtual') && !m.includes('todesk');
+  });
+  const pref = real.find(a => /nvidia|rtx|geforce|quadro|amd|radeon/.test(String(a.model || '').toLowerCase()));
+  return (pref || real[0] || null);
+}
 
 function toast(msg) {
   toastEl.textContent = msg;
@@ -534,16 +855,18 @@ function fmtNum(n) {
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
   return n.toLocaleString();
 }
-function fmtTime(ts) { return new Date(ts * 1000).toTimeString().slice(0, 8); }
-function fmtShortDate(ts) {
-  const d = new Date(ts * 1000);
-  return `${d.getMonth()+1}月${d.getDate()}日`;
+function fmtBytesRate(bps) {
+  bps = Number(bps || 0);
+  if (bps >= 1024 * 1024) return (bps / (1024 * 1024)).toFixed(2) + ' MB/s';
+  if (bps >= 1024) return (bps / 1024).toFixed(1) + ' kB/s';
+  return Math.round(bps) + ' B/s';
 }
+function fmtTime(ts) { return new Date(ts * 1000).toTimeString().slice(0, 8); }
+function fmtShortDate(ts) { const d = new Date(ts * 1000); return `${d.getMonth()+1}/${d.getDate()}`; }
 function fmtDateTime(iso) {
   if (!iso) return '-';
   const d = new Date(iso);
-  if (isNaN(d)) return iso;
-  return `${d.getMonth()+1}/${d.getDate()} ${d.toTimeString().slice(0, 8)}`;
+  return isNaN(d) ? iso : `${d.getMonth()+1}/${d.getDate()} ${d.toTimeString().slice(0, 8)}`;
 }
 
 function switchTab(tab) {
@@ -552,19 +875,25 @@ function switchTab(tab) {
   document.getElementById('tab-dispatch').classList.toggle('active', tab === 'dispatch');
   document.getElementById('tab-analytics').classList.toggle('active', tab === 'analytics');
   if (tab === 'analytics') refreshAnalytics();
+  else refreshLivePerf();
 }
 function switchSubTab(sub) {
   activeSub = sub;
   document.querySelectorAll('#subTabSeg button').forEach(b => b.classList.toggle('active', b.dataset.sub === sub));
   document.getElementById('sub-graphs').style.display = sub === 'graphs' ? 'flex' : 'none';
   document.getElementById('sub-table').style.display = sub === 'table' ? 'block' : 'none';
-  document.getElementById('sub-perf').style.display = sub === 'perf' ? 'flex' : 'none';
-  if (sub === 'perf') refreshPerformance();
+  document.getElementById('sub-hw').style.display = sub === 'hw' ? 'block' : 'none';
+  if (sub === 'hw') refreshLivePerf();
 }
 function setWindow(win) {
   activeWin = win;
   document.querySelectorAll('#winSeg button').forEach(b => b.classList.toggle('active', b.dataset.win === win));
   refreshAnalytics();
+}
+function setPerfWindow(win) {
+  activePerfWin = win;
+  document.querySelectorAll('#perfWinSeg button').forEach(b => b.classList.toggle('active', b.dataset.pwin === win));
+  refreshLivePerf();
 }
 function setTokMode(m) {
   tokMode = m;
@@ -605,263 +934,524 @@ function addRule() {
   document.getElementById('newAgent').value = '';
 }
 
-function setPerfWindow(w) {
-  activePerfWin = w;
-  document.querySelectorAll('#perfWinSeg button').forEach(b => b.classList.toggle('active', b.dataset.pwin === w));
-  refreshLivePerf();
+/* ==================== 平滑 SVG 曲线与末端脉冲锚点 ==================== */
+function smoothPath(pts) {
+  if (!pts || !pts.length) return '';
+  if (pts.length === 1) return `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) {
+    const p0 = pts[i - 1], p1 = pts[i];
+    const mx = ((p0[0] + p1[0]) / 2).toFixed(1);
+    d += ` C ${mx} ${p0[1].toFixed(1)}, ${mx} ${p1[1].toFixed(1)}, ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
+  }
+  return d;
 }
-function fmtBytesRate(bps) {
-  bps = Number(bps || 0);
-  if (bps >= 1024 * 1024) return (bps / (1024 * 1024)).toFixed(2) + ' MB/s';
-  if (bps >= 1024) return (bps / 1024).toFixed(1) + ' kB/s';
-  return Math.round(bps) + ' B/s';
-}
-function buildSparkSvg(vals, maxY, strokeColor, fillColor) {
-  if (!vals || !vals.length) return `<svg class="spark-svg" viewBox="0 0 180 34" preserveAspectRatio="none"><line x1="0" y1="33" x2="180" y2="33" stroke="#1f2937"/></svg>`;
-  const W = 180, H = 34, top = 3, bot = 32, ph = bot - top;
+
+function buildSparkSvg(id, vals, maxY, strokeColor, gradTop) {
+  if (!vals || !vals.length) {
+    return `<svg class="sp-svg" viewBox="0 0 180 42" preserveAspectRatio="none"><line x1="0" y1="36" x2="180" y2="36" stroke="#1b212a" stroke-dasharray="2 3"/></svg>`;
+  }
+  const W = 180, H = 42, top = 5, bot = 36, ph = bot - top;
   const hi = maxY > 0 ? maxY : Math.max(1, ...vals) * 1.15;
-  const pts = vals.map((v, i) => {
-    const x = vals.length > 1 ? (i / (vals.length - 1)) * W : W;
+  const drawVals = vals.length === 1 ? [vals[0], vals[0]] : vals;
+  const pts = drawVals.map((v, i) => {
+    const x = (i / (drawVals.length - 1)) * (W - 4);
     const y = bot - Math.min(1, Math.max(0, v / hi)) * ph;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
+    return [x, y];
   });
-  const area = `0,${bot} ${pts.join(' ')} ${W},${bot}`;
-  return `<svg class="spark-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-    <polygon points="${area}" fill="${fillColor}"/>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="${strokeColor}" stroke-width="1.4"/>
+  const pd = smoothPath(pts);
+  const last = pts[pts.length - 1];
+  const area = `${pd} L ${last[0].toFixed(1)} ${bot} L ${pts[0][0].toFixed(1)} ${bot} Z`;
+  return `<svg class="sp-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs><linearGradient id="sg-${id}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${gradTop}" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="${gradTop}" stop-opacity="0.01"/>
+    </linearGradient></defs>
+    <line x1="0" y1="${bot}" x2="${W}" y2="${bot}" stroke="#1c222b" stroke-width="1"/>
+    <path d="${area}" fill="url(#sg-${id})"/>
+    <path d="${pd}" fill="none" stroke="${strokeColor}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+    <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.1" fill="${strokeColor}"/>
   </svg>`;
 }
-function renderCpuHeatmapCanvas(matrix) {
-  const cv = document.getElementById('cpuHeatmapCanvas');
-  if (!cv || !matrix || !matrix.length) return;
-  const rows = matrix.length;
-  const cols = Math.max(...matrix.map(r => r.length), 1);
-  const dpr = window.devicePixelRatio || 1;
-  const rect = cv.getBoundingClientRect();
-  const w = Math.max(200, Math.round((rect.width || 900) * dpr));
-  const h = Math.max(96, Math.round((rect.height || 112) * dpr));
-  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-  const ctx = cv.getContext('2d');
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = '#14100d';
-  ctx.fillRect(0, 0, w, h);
-  const cw = w / cols;
-  const ch = h / rows;
-  for (let r = 0; r < rows; r++) {
-    const row = matrix[r];
-    for (let c = 0; c < row.length; c++) {
-      const val = Math.max(0, Math.min(100, row[c] || 0)) / 100;
-      const g = Math.pow(val, 0.72);
-      const R = Math.round(30 + g * 222);
-      const G = Math.round(22 + g * 165);
-      const B = Math.round(18 + g * 58);
-      ctx.fillStyle = `rgb(${R},${G},${B})`;
-      ctx.fillRect(c * cw, r * ch, Math.ceil(cw + 0.5), Math.max(1, ch - (ch > 4 ? 0.6 : 0)));
-    }
-  }
-}
-function renderWideAreaSvg(elId, seriesList, maxY, yLabelLeft) {
+
+function renderWideCurvesSvg(elId, seriesList, maxY, H, yLabels) {
   const el = document.getElementById(elId);
   if (!el) return;
   const valid = seriesList.filter(s => s.v && s.v.length);
-  if (!valid.length) { el.innerHTML = '<div class="empty" style="padding:10px">等待采样…</div>'; return; }
-  const W = 1000, H = 74, padL = 52, padR = 6, padT = 6, padB = 8, pw = W - padL - padR, ph = H - padT - padB;
+  if (!valid.length) { el.innerHTML = '<div class="empty" style="padding:18px">等待采样…</div>'; return; }
+  const W = 600, padT = 8, padB = 8, ph = H - padT - padB;
   const hi = maxY > 0 ? maxY : Math.max(1, ...valid.flatMap(s => s.v)) * 1.15;
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none">`;
-  svg += `<line x1="${padL}" y1="${padT}" x2="${W-padR}" y2="${padT}" stroke="#1f2735" stroke-width="1"/>`;
-  svg += `<line x1="${padL}" y1="${padT+ph}" x2="${W-padR}" y2="${padT+ph}" stroke="#263042" stroke-width="1"/>`;
-  svg += `<text x="${padL-6}" y="${padT+8}" text-anchor="end" font-size="10" fill="#7c8aa0">${yLabelLeft || Math.round(hi)}</text>`;
-  svg += `<text x="${padL-6}" y="${padT+ph}" text-anchor="end" font-size="10" fill="#7c8aa0">0</text>`;
-  valid.forEach(s => {
+  let defs = '';
+  let body = '';
+  for (let g = 0; g <= 2; g++) {
+    const y = padT + (ph * g) / 2;
+    body += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#1b212a" vector-effect="non-scaling-stroke" stroke-dasharray="${g === 2 ? '' : '2 4'}"/>`;
+  }
+  valid.forEach((s, idx) => {
     const pts = s.v.map((val, i) => {
-      const x = padL + (s.v.length > 1 ? (i / (s.v.length - 1)) * pw : pw);
+      const x = s.v.length > 1 ? (i / (s.v.length - 1)) * W : W;
       const y = padT + ph - Math.min(1, Math.max(0, val / hi)) * ph;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
+      return [x, y];
     });
-    if (s.fill) svg += `<polygon points="${padL},${padT+ph} ${pts.join(' ')} ${W-padR},${padT+ph}" fill="${s.fill}"/>`;
-    svg += `<polyline points="${pts.join(' ')}" fill="none" stroke="${s.color}" stroke-width="${s.width || 1.6}"/>`;
+    const pd = smoothPath(pts);
+    const last = pts[pts.length - 1];
+    if (s.fill) {
+      defs += `<linearGradient id="wg-${elId}-${idx}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${s.color}" stop-opacity="0.28"/><stop offset="100%" stop-color="${s.color}" stop-opacity="0.01"/></linearGradient>`;
+      body += `<path d="${pd} L ${last[0].toFixed(1)} ${padT+ph} L ${pts[0][0].toFixed(1)} ${padT+ph} Z" fill="url(#wg-${elId}-${idx})"/>`;
+    }
+    body += `<path d="${pd}" fill="none" stroke="${s.color}" stroke-width="${s.width || 1.6}" vector-effect="non-scaling-stroke"/>`;
   });
-  svg += `</svg>`;
-  el.innerHTML = svg;
+  const yl = (yLabels && yLabels.length === 3) ? yLabels : ['', '', ''];
+  el.innerHTML = `<div class="axis-y"><span>${yl[0]}</span><span>${yl[1]}</span><span>${yl[2]}</span></div>
+    <div class="plot-area"><svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none"><defs>${defs}</defs>${body}</svg></div>`;
 }
-function renderNetworkBipolarSvg(elId, sentV, recvV) {
+
+function renderNetBipolarSvg(elId, sentV, recvV) {
   const el = document.getElementById(elId);
   if (!el) return;
   const n = Math.max((sentV || []).length, (recvV || []).length);
-  if (!n) { el.innerHTML = '<div class="empty" style="padding:10px">等待采样…</div>'; return; }
-  const W = 1000, H = 74, padL = 78, padR = 6, padT = 6, padB = 6, pw = W - padL - padR, mid = padT + (H - padT - padB) / 2, hh = (H - padT - padB) / 2;
-  const maxBps = Math.max(102400, ...(sentV || []), ...(recvV || [])) * 1.15;
+  if (!n) { el.innerHTML = '<div class="empty" style="padding:18px">等待采样…</div>'; return; }
+  const W = 600, H = 120, padT = 8, padB = 8, mid = padT + (H - padT - padB) / 2, hh = (H - padT - padB) / 2;
+  const maxBps = Math.max(65536, ...(sentV || []), ...(recvV || [])) * 1.15;
   const lbl = fmtBytesRate(maxBps);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none">`;
-  svg += `<line x1="${padL}" y1="${mid}" x2="${W-padR}" y2="${mid}" stroke="#263042" stroke-width="1"/>`;
-  svg += `<text x="${padL-6}" y="${padT+8}" text-anchor="end" font-size="9.5" fill="#7c8aa0">↑${lbl}</text>`;
-  svg += `<text x="${padL-6}" y="${mid+3}" text-anchor="end" font-size="9.5" fill="#7c8aa0">0</text>`;
-  svg += `<text x="${padL-6}" y="${H-padB}" text-anchor="end" font-size="9.5" fill="#7c8aa0">↓${lbl}</text>`;
+  let body = `<line x1="0" y1="${mid}" x2="${W}" y2="${mid}" stroke="#262d38" vector-effect="non-scaling-stroke"/>`;
   if (sentV && sentV.length) {
-    const pts = sentV.map((v, i) => `${(padL + (sentV.length>1 ? i/(sentV.length-1)*pw : pw)).toFixed(1)},${(mid - Math.min(1, v/maxBps)*hh).toFixed(1)}`);
-    svg += `<polygon points="${padL},${mid} ${pts.join(' ')} ${W-padR},${mid}" fill="rgba(249,115,22,0.28)"/>`;
-    svg += `<polyline points="${pts.join(' ')}" fill="none" stroke="#f97316" stroke-width="1.5"/>`;
+    const pts = sentV.map((v, i) => [sentV.length>1 ? i/(sentV.length-1)*W : W, mid - Math.min(1, v/maxBps)*hh]);
+    const pd = smoothPath(pts);
+    const l = pts[pts.length - 1];
+    body += `<path d="${pd} L ${l[0].toFixed(1)} ${mid} L ${pts[0][0].toFixed(1)} ${mid} Z" fill="rgba(217,138,78,0.22)"/>`;
+    body += `<path d="${pd}" fill="none" stroke="#d98a4e" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
   }
   if (recvV && recvV.length) {
-    const pts = recvV.map((v, i) => `${(padL + (recvV.length>1 ? i/(recvV.length-1)*pw : pw)).toFixed(1)},${(mid + Math.min(1, v/maxBps)*hh).toFixed(1)}`);
-    svg += `<polygon points="${padL},${mid} ${pts.join(' ')} ${W-padR},${mid}" fill="rgba(59,130,246,0.28)"/>`;
-    svg += `<polyline points="${pts.join(' ')}" fill="none" stroke="#3b82f6" stroke-width="1.5"/>`;
+    const pts = recvV.map((v, i) => [recvV.length>1 ? i/(recvV.length-1)*W : W, mid + Math.min(1, v/maxBps)*hh]);
+    const pd = smoothPath(pts);
+    const l = pts[pts.length - 1];
+    body += `<path d="${pd} L ${l[0].toFixed(1)} ${mid} L ${pts[0][0].toFixed(1)} ${mid} Z" fill="rgba(110,156,201,0.22)"/>`;
+    body += `<path d="${pd}" fill="none" stroke="#6e9cc9" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
   }
-  svg += `</svg>`;
-  el.innerHTML = svg;
+  el.innerHTML = `<div class="axis-y wide"><span style="color:#e5a371">↑${lbl}</span><span>0</span><span style="color:#8db6dc">↓${lbl}</span></div>
+    <div class="plot-area wide"><svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="none">${body}</svg></div>`;
 }
 
+/* ==================== 玄武岩六边形蜂巢晶格动效（真实 CPU 核负载 + 脉冲波纹） ==================== */
+const HEX_STATE = {
+  cells: [],
+  R: 11,
+  coreValues: [],
+  gpuHeat: 0.08,
+  busy: false,
+  ripples: [],
+  hoverIdx: -1,
+  lastTick: 0,
+  lastRippleTs: 0,
+};
+
+const HEX_STOPS = [
+  [0.00, [24, 29, 36]],    // 暗冷玄武岩
+  [0.28, [68, 43, 30]],    // 深褐余烬
+  [0.52, [122, 81, 48]],   // 哑光古铜
+  [0.74, [180, 128, 70]],  // 低饱和熔金琥珀
+  [0.90, [212, 174, 114]], // 拉丝香槟金
+  [1.00, [238, 217, 178]], // 香槟白金高光芯
+];
+function heatRgb(t) {
+  t = Math.max(0, Math.min(1, t));
+  for (let i = 1; i < HEX_STOPS.length; i++) {
+    if (t <= HEX_STOPS[i][0]) {
+      const [t0, c0] = HEX_STOPS[i - 1], [t1, c1] = HEX_STOPS[i];
+      const f = (t - t0) / Math.max(1e-6, t1 - t0);
+      return [
+        Math.round(c0[0] + (c1[0] - c0[0]) * f),
+        Math.round(c0[1] + (c1[1] - c0[1]) * f),
+        Math.round(c0[2] + (c1[2] - c0[2]) * f),
+      ];
+    }
+  }
+  return HEX_STOPS[HEX_STOPS.length - 1][1];
+}
+function hexPath(ctx, cx, cy, r) {
+  ctx.beginPath();
+  for (let k = 0; k < 6; k++) {
+    const a = (Math.PI / 3) * k - Math.PI / 6;
+    const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function layoutHexGrid() {
+  const cv = document.getElementById('hexCanvas');
+  if (!cv) return;
+  const rect = cv.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.max(240, Math.round(rect.width || 380));
+  const H = Math.max(190, Math.round(rect.height || 230));
+  const targetW = Math.round(W * dpr), targetH = Math.round(H * dpr);
+  if (HEX_STATE.cells.length && cv.width === targetW && cv.height === targetH) return;
+  cv.width = targetW; cv.height = targetH;
+  const R = 11;
+  const dx = Math.sqrt(3) * R;
+  const dy = 1.5 * R;
+  const cells = [];
+  const topPad = 28;
+  let row = 0;
+  for (let y = topPad + R; y < H - 8; y += dy, row++) {
+    const off = (row % 2) * (dx / 2);
+    for (let x = 14 + off; x < W - 12; x += dx) {
+      cells.push({
+        x, y,
+        seed: Math.sin(cells.length * 12.9898 + row * 78.233) * 43758.5453 % 1,
+        curHeat: 0.05,
+        targetHeat: 0.05,
+        coreIdx: -1,
+      });
+    }
+  }
+  const nCores = Math.max(1, HEX_STATE.coreValues.length || 24);
+  // 确定性打散映射真实 CPU 核心到六边形晶格，避免规则斜条纹
+  cells.forEach((c, idx) => {
+    const h = Math.abs(Math.sin(idx * 12.9898 + c.y * 0.137 + c.x * 0.071) * 43758.5453);
+    c.coreIdx = Math.floor(h) % nCores;
+    c.isPrimaryCore = idx < nCores;
+  });
+  HEX_STATE.R = R;
+  HEX_STATE.cells = cells;
+}
+
+function bindHexEvents() {
+  const cv = document.getElementById('hexCanvas');
+  if (!cv) return;
+  cv.addEventListener('mousemove', e => {
+    const rect = cv.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    let best = -1, bestD = HEX_STATE.R * 1.15;
+    for (let i = 0; i < HEX_STATE.cells.length; i++) {
+      const c = HEX_STATE.cells[i];
+      const d = Math.hypot(mx - c.x, my - c.y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    HEX_STATE.hoverIdx = best;
+    const info = document.getElementById('hexHoverInfo');
+    if (info) {
+      if (best >= 0) {
+        const c = HEX_STATE.cells[best];
+        const v = HEX_STATE.coreValues[c.coreIdx];
+        info.innerHTML = v !== undefined ? `核心 ${c.coreIdx} · <strong>${v.toFixed(1)}%</strong>` : '悬停查看核心';
+      } else {
+        info.textContent = '悬停查看核心';
+      }
+    }
+  });
+  cv.addEventListener('mouseleave', () => {
+    HEX_STATE.hoverIdx = -1;
+    const info = document.getElementById('hexHoverInfo');
+    if (info) info.textContent = '悬停查看核心';
+  });
+}
+
+function tickHexFrame(ts) {
+  requestAnimationFrame(tickHexFrame);
+  if (document.hidden || activeTab !== 'dispatch') return;
+  const cv = document.getElementById('hexCanvas');
+  if (!cv || !HEX_STATE.cells.length) return;
+  const dt = HEX_STATE.lastTick ? Math.min(0.1, (ts - HEX_STATE.lastTick) / 1000) : 0.016;
+  HEX_STATE.lastTick = ts;
+
+  const dpr = window.devicePixelRatio || 1;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = cv.width / dpr, H = cv.height / dpr;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#07090c';
+  ctx.fillRect(0, 0, W, H);
+
+  const R = HEX_STATE.R;
+  const vals = HEX_STATE.coreValues;
+  const nCores = vals.length || 24;
+  // 动态计算 30%–97% 相对色标，让繁忙核心自然泛出熔金光泽
+  let sorted = vals.slice().sort((a, b) => a - b);
+  const lo = sorted.length ? sorted[Math.floor(sorted.length * 0.25)] : 5;
+  const hi = sorted.length ? Math.max(lo + 18, sorted[Math.floor(sorted.length * 0.96)]) : 65;
+
+  // 周期性在最忙晶格发射柔和的六边形熔金脉冲波纹
+  const rippleEvery = HEX_STATE.busy ? 650 : 1250;
+  if (ts - HEX_STATE.lastRippleTs > rippleEvery && HEX_STATE.cells.length) {
+    HEX_STATE.lastRippleTs = ts;
+    let hotIdx = 0, maxH = -1;
+    for (let i = 0; i < HEX_STATE.cells.length; i++) {
+      const h = HEX_STATE.cells[i].curHeat + Math.abs(HEX_STATE.cells[i].seed) * 0.25;
+      if (h > maxH) { maxH = h; hotIdx = i; }
+    }
+    HEX_STATE.ripples.push({ idx: hotIdx, age: 0 });
+    if (HEX_STATE.ripples.length > 5) HEX_STATE.ripples.shift();
+  }
+
+  for (let i = 0; i < HEX_STATE.cells.length; i++) {
+    const c = HEX_STATE.cells[i];
+    const raw = vals.length ? (vals[c.coreIdx % nCores] || 0) : (HEX_STATE.gpuHeat * 100);
+    const norm = Math.max(0, Math.min(1, (raw - lo) / (hi - lo)));
+    const breathe = (Math.sin(ts * 0.0022 + Math.abs(c.seed) * 18) * 0.5 + 0.5) * 0.14;
+    const baseLift = HEX_STATE.busy ? 0.12 : 0.04;
+    c.targetHeat = Math.min(1, norm * 0.86 + breathe * (0.35 + norm * 0.65) + baseLift * Math.abs(c.seed));
+    c.curHeat += (c.targetHeat - c.curHeat) * Math.min(1, dt * 4.5);
+
+    const [cr, cg, cb] = heatRgb(c.curHeat);
+    hexPath(ctx, c.x, c.y, R * 0.92);
+    ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+    ctx.fill();
+
+    // 高负载晶格：暗金内芯 + 外扩微晕
+    if (c.curHeat > 0.62) {
+      ctx.save();
+      ctx.globalAlpha = (c.curHeat - 0.62) * 0.95;
+      hexPath(ctx, c.x, c.y, R * 0.48);
+      ctx.fillStyle = '#f2dfb8';
+      ctx.fill();
+      ctx.globalAlpha = (c.curHeat - 0.62) * 0.24;
+      hexPath(ctx, c.x, c.y, R * 1.42);
+      ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 悬停高亮描边
+    if (i === HEX_STATE.hoverIdx) {
+      hexPath(ctx, c.x, c.y, R * 0.96);
+      ctx.strokeStyle = '#e0c79c';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+
+  // 绘制波纹扩散
+  for (let i = HEX_STATE.ripples.length - 1; i >= 0; i--) {
+    const rp = HEX_STATE.ripples[i];
+    rp.age += dt / 1.05;
+    if (rp.age >= 1) { HEX_STATE.ripples.splice(i, 1); continue; }
+    const cell = HEX_STATE.cells[rp.idx];
+    if (!cell) continue;
+    ctx.save();
+    ctx.globalAlpha = (1 - rp.age) * 0.55;
+    ctx.strokeStyle = '#e0c79c';
+    ctx.lineWidth = 1.1;
+    hexPath(ctx, cell.x, cell.y, R * (1.05 + rp.age * 2.2));
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/* ==================== 实时数据刷新 ==================== */
 async function refreshLivePerf() {
   let p;
   try { p = await (await fetch(`/api/gate/performance?window=${activePerfWin}`)).json(); } catch { p = null; }
   if (!p || !p.available) {
     const fb = lastFallbackGpu;
     if (fb) {
-      document.getElementById('gpuSummaryText').textContent = `离线回退（nvidia-smi）`;
+      document.getElementById('gpuSummaryText').innerHTML = `离线回退`;
       document.getElementById('gpuPerfRows').innerHTML = `<tr>
-        <td class="gpu-name-cell"><div class="gpu-name-main">主 GPU <span class="gpu-primary-tag">主力</span></div></td>
-        <td><div class="spark-val">${fb.util_pct ?? 0}%</div>${buildSparkSvg([fb.util_pct||0],100,'#38bdf8','rgba(56,189,248,0.18)')}</td>
-        <td><div class="spark-val">${((fb.used_mib||0)/1024).toFixed(1)} <span>/ ${((fb.total_mib||32607)/1024).toFixed(0)} GiB</span></div>${buildSparkSvg([fb.used_mib||0],fb.total_mib||32607,'#3b82f6','rgba(59,130,246,0.2)')}</td>
-        <td><div class="spark-val">- <span>W</span></div>${buildSparkSvg([],100,'#38bdf8','rgba(56,189,248,0.15)')}</td>
-        <td><div class="spark-val">${fb.temp_c ?? 0} <span>°C</span></div>${buildSparkSvg([fb.temp_c||0],100,'#f59e0b','rgba(245,158,11,0.16)')}</td>
-        <td><div class="spark-val">- <span>%</span></div>${buildSparkSvg([],100,'#2dd4bf','rgba(45,212,191,0.16)')}</td>
+        <td class="gpu-id-col"><div class="gpu-name">主 GPU <span class="gpu-tag">主力</span></div></td>
+        <td><div class="sp-val">${fb.util_pct ?? 0}<small> %</small></div>${buildSparkSvg('fb-u', [fb.util_pct||0], 100, '#c6a46c', '#c6a46c')}</td>
+        <td><div class="sp-val">${((fb.used_mib||0)/1024).toFixed(1)} <small>/ ${((fb.total_mib||0)/1024).toFixed(0)} GiB</small></div>${buildSparkSvg('fb-m', [fb.used_mib||0], fb.total_mib||1, '#e0c79c', '#c6a46c')}</td>
+        <td><div class="sp-val">- <small>W</small></div>${buildSparkSvg('fb-p', [], 100, '#c6a46c', '#c6a46c')}</td>
+        <td><div class="sp-val">${fb.temp_c ?? 0} <small>°C</small></div>${buildSparkSvg('fb-t', [fb.temp_c||0], 100, '#d98a4e', '#d98a4e')}</td>
+        <td><div class="sp-val">- <small>%</small></div>${buildSparkSvg('fb-f', [], 100, '#6e9cc9', '#6e9cc9')}</td>
       </tr>`;
     }
     return;
   }
 
-  if (p.now) document.getElementById('perfTimeStamp').textContent = `采样时间 ${new Date(p.now).toTimeString().slice(0, 8)}`;
+  if (p.now) document.getElementById('perfTimeStamp').textContent = `采样 ${new Date(p.now).toTimeString().slice(0, 8)}`;
 
-  // 1. GPU 全景表
+  // 1. GPU 多卡表（当 llama-swap 待机暂停 nvidia-smi 时，自动无缝回退到 gpu-gate 实时直采）
+  const hw = p.hardware || {};
+  const accPrimary = pickPrimaryAccelerator(hw);
   const gpus = p.gpus || [];
-  let sumUsedG = 0, sumTotG = 0, sumPow = 0;
-  gpus.forEach(g => {
-    const m = g.metrics || {};
-    sumUsedG += ((m['gpu.mem.used'] || {}).last || 0) / 1024**3;
-    sumTotG += ((m['gpu.mem.total'] || {}).last || 0) / 1024**3;
-    sumPow += ((m['gpu.power'] || {}).last || 0);
-  });
-  document.getElementById('gpuSummaryText').innerHTML = `${gpus.length} 块 GPU · <strong>${sumUsedG.toFixed(1)} / ${sumTotG.toFixed(0)} GiB</strong> · <strong>${Math.round(sumPow)} W</strong>`;
-  document.getElementById('gpuPerfRows').innerHTML = gpus.map(g => {
-    const m = g.metrics || {};
-    const util = m['gpu.util'] || {}, memU = m['gpu.mem.used'] || {}, memT = m['gpu.mem.total'] || {};
-    const pow = m['gpu.power'] || {}, powL = m['gpu.power.limit'] || {}, temp = m['gpu.temp'] || {}, fan = m['gpu.fan'] || {};
-    const muLast = (memU.last || 0) / 1024**3, mtLast = (memT.last || 0) / 1024**3;
-    const pl = powL.last || 0;
-    return `<tr>
-      <td class="gpu-name-cell">
-        <div class="gpu-name-main">${g.name} ${g.is_primary ? '<span class="gpu-primary-tag">主力</span>' : ''}</div>
-        <div class="gpu-name-sub">${g.id}</div>
-      </td>
-      <td><div class="spark-val">${util.last !== null && util.last !== undefined ? Math.round(util.last) : '-'}<span> %</span></div>${buildSparkSvg(util.v || [], 100, '#38bdf8', 'rgba(56,189,248,0.18)')}</td>
-      <td><div class="spark-val">${muLast.toFixed(1)} <span>/ ${mtLast > 0 ? mtLast.toFixed(0) : '-'} GiB</span></div>${buildSparkSvg(memU.v || [], memT.last || 1, '#3b82f6', 'rgba(59,130,246,0.22)')}</td>
-      <td><div class="spark-val">${pow.last !== null && pow.last !== undefined ? Math.round(pow.last) : '-'} <span>${pl ? '/ ' + Math.round(pl) + ' W' : 'W'}</span></div>${buildSparkSvg(pow.v || [], pl || 0, '#38bdf8', 'rgba(56,189,248,0.18)')}</td>
-      <td><div class="spark-val">${temp.last !== null && temp.last !== undefined ? Math.round(temp.last) : '-'} <span>°C</span></div>${buildSparkSvg(temp.v || [], 100, '#f59e0b', 'rgba(245,158,11,0.18)')}</td>
-      <td><div class="spark-val">${fan.last !== null && fan.last !== undefined ? Math.round(fan.last) : '-'} <span>%</span></div>${buildSparkSvg(fan.v || [], 100, '#2dd4bf', 'rgba(45,212,191,0.18)')}</td>
-    </tr>`;
-  }).join('');
+  if (!gpus.length) {
+    const fb = lastFallbackGpu;
+    if (fb) {
+      const mu = (fb.used_mib || 0) / 1024;
+      const mt = (fb.total_mib || 0) / 1024;
+      const name = (accPrimary && accPrimary.model) ? accPrimary.model : '主 GPU';
+      const sub = (accPrimary && accPrimary.driver) ? `驱动 ${accPrimary.driver} · 模型唤醒后补全功耗/风扇` : 'gpu-gate 直采 · 等待模型唤醒完整遥测';
+      HEX_STATE.gpuHeat = Math.max(0.05, Math.min(1, (fb.util_pct || 0) / 100));
+      document.getElementById('gpuSummaryText').innerHTML = `待机直采 · <strong>${mu.toFixed(1)} / ${mt.toFixed(0)} GiB</strong> · <strong>${fb.temp_c ?? '-'} °C</strong>`;
+      document.getElementById('gpuPerfRows').innerHTML = `<tr>
+        <td class="gpu-id-col">
+          <div class="gpu-name">${name} <span class="gpu-tag">主力</span></div>
+          <div class="gpu-pci">${sub}</div>
+        </td>
+        <td><div class="sp-val" style="color:var(--gold-hi)">${fb.util_pct ?? 0}<small> %</small></div>${buildSparkSvg('fb-u', GPU_FB_HIST.util, 100, '#c6a46c', '#c6a46c')}</td>
+        <td><div class="sp-val">${mu.toFixed(1)} <small>/ ${mt.toFixed(0)} GiB</small></div>${buildSparkSvg('fb-m', GPU_FB_HIST.used, fb.total_mib || 1, '#e0c79c', '#c6a46c')}</td>
+        <td><div class="sp-val" style="color:var(--fg-3)">-<small> W</small></div>${buildSparkSvg('fb-p', [], 100, '#c6a46c', '#c6a46c')}</td>
+        <td><div class="sp-val">${fb.temp_c ?? '-'} <small>°C</small></div>${buildSparkSvg('fb-t', GPU_FB_HIST.temp, 100, '#d98a4e', '#d98a4e')}</td>
+        <td><div class="sp-val" style="color:var(--fg-3)">-<small> %</small></div>${buildSparkSvg('fb-f', [], 100, '#6e9cc9', '#6e9cc9')}</td>
+      </tr>`;
+    } else {
+      document.getElementById('gpuSummaryText').textContent = '等待采样…';
+      document.getElementById('gpuPerfRows').innerHTML = `<tr><td colspan="6" class="empty">当前无活跃 GPU 采样，模型加载或状态更新后自动显示</td></tr>`;
+    }
+  } else {
+    let sumU = 0, sumT = 0, sumP = 0;
+    gpus.forEach(g => {
+      const m = g.metrics || {};
+      sumU += ((m['gpu.mem.used'] || {}).last || 0) / 1024**3;
+      sumT += ((m['gpu.mem.total'] || {}).last || 0) / 1024**3;
+      sumP += ((m['gpu.power'] || {}).last || 0);
+    });
+    document.getElementById('gpuSummaryText').innerHTML = `${gpus.length} 块设备 · <strong>${sumU.toFixed(1)} / ${sumT.toFixed(0)} GiB</strong> · <strong>${Math.round(sumP)} W</strong>`;
+    document.getElementById('gpuPerfRows').innerHTML = gpus.map((g, gi) => {
+      const m = g.metrics || {};
+      const util = m['gpu.util'] || {}, memU = m['gpu.mem.used'] || {}, memT = m['gpu.mem.total'] || {};
+      const pow = m['gpu.power'] || {}, powL = m['gpu.power.limit'] || {}, temp = m['gpu.temp'] || {}, fan = m['gpu.fan'] || {};
+      const mu = (memU.last || 0) / 1024**3, mt = (memT.last || 0) / 1024**3, pl = powL.last || 0;
+      if (g.is_primary) HEX_STATE.gpuHeat = Math.max(0.05, Math.min(1, (util.last || 0) / 100));
+      const cMain = g.is_primary ? '#c6a46c' : '#6e9cc9';
+      return `<tr>
+        <td class="gpu-id-col">
+          <div class="gpu-name">${g.name} ${g.is_primary ? '<span class="gpu-tag">主力</span>' : ''}</div>
+          <div class="gpu-pci">${g.id}</div>
+        </td>
+        <td><div class="sp-val" style="color:${g.is_primary ? 'var(--gold-hi)' : 'var(--steel)'}">${util.last !== null && util.last !== undefined ? Math.round(util.last) : '-'}<small> %</small></div>${buildSparkSvg(`u-${gi}`, util.v || [], 100, cMain, cMain)}</td>
+        <td><div class="sp-val">${mu.toFixed(1)} <small>/ ${mt > 0 ? mt.toFixed(0) : '-'} GiB</small></div>${buildSparkSvg(`m-${gi}`, memU.v || [], memT.last || 1, g.is_primary ? '#e0c79c' : '#6e9cc9', cMain)}</td>
+        <td><div class="sp-val">${pow.last !== null && pow.last !== undefined ? Math.round(pow.last) : '-'} <small>${pl ? '/ ' + Math.round(pl) + ' W' : 'W'}</small></div>${buildSparkSvg(`p-${gi}`, pow.v || [], pl || 0, cMain, cMain)}</td>
+        <td><div class="sp-val">${temp.last !== null && temp.last !== undefined ? Math.round(temp.last) : '-'} <small>°C</small></div>${buildSparkSvg(`t-${gi}`, temp.v || [], 100, '#d98a4e', '#d98a4e')}</td>
+        <td><div class="sp-val">${fan.last !== null && fan.last !== undefined ? Math.round(fan.last) : '-'} <small>%</small></div>${buildSparkSvg(`f-${gi}`, fan.v || [], 100, '#6e9cc9', '#6e9cc9')}</td>
+      </tr>`;
+    }).join('');
+  }
 
-  // 2. CPU 逐核热力图 + 平均/最忙折线
+  // 2. CPU 曲线 + 六边形热力矩阵数据源
   const sys = p.system || {};
   const cores = sys.cpu_cores || 0;
   document.getElementById('cpuSummaryText').innerHTML = `平均 <strong>${sys.cpu_avg_pct ?? 0}%</strong> · 最忙核心 <strong>${sys.cpu_max_pct ?? 0}%</strong>（${cores} 核）`;
-  document.getElementById('cpuLblTop').textContent = '核心 0';
-  document.getElementById('cpuLblBot').textContent = cores > 0 ? String(cores - 1) : '-';
-  renderWideAreaSvg('cpuLinesBox', [
-    { color: '#38bdf8', v: sys.cpu_avg_v || [], width: 1.5 },
-    { color: '#818cf8', v: sys.cpu_max_v || [], width: 1.3 },
-  ], 100, '100%');
-  renderCpuHeatmapCanvas(sys.cpu_core_matrix || []);
+  document.getElementById('hexCoreCount').textContent = cores || '-';
+  renderWideCurvesSvg('cpuLinesBox', [
+    { color: '#c6a46c', fill: true, v: sys.cpu_avg_v || [], width: 1.6 },
+    { color: '#6e9cc9', fill: false, v: sys.cpu_max_v || [], width: 1.4 },
+  ], 100, 146, ['100%', '50%', '0']);
+  const mat = sys.cpu_core_matrix || [];
+  HEX_STATE.coreValues = mat.map(row => row.length ? row[row.length - 1] : 0);
 
-  // 3. 内存全宽面积图
+  // 3. 内存 & 网络
   const memUG = (sys.mem_used_bytes || 0) / 1024**3;
   const memTG = (sys.mem_total_bytes || 0) / 1024**3;
   const memFG = (sys.mem_available_bytes || 0) / 1024**3;
   const swUG = (sys.swap_used_bytes || 0) / 1024**3;
   const swTG = (sys.swap_total_bytes || 0) / 1024**3;
-  document.getElementById('memSummaryText').innerHTML = `<strong>${memUG.toFixed(1)} / ${memTG.toFixed(1)} GiB</strong> 已用`;
-  document.getElementById('memLegendText').textContent = `应用 ${memUG.toFixed(1)} GiB · 空闲 ${memFG.toFixed(1)} GiB · 交换 ${swUG.toFixed(1)} / ${swTG.toFixed(0)} GiB`;
-  renderWideAreaSvg('memAreaBox', [
-    { color: '#3b82f6', fill: 'rgba(59,130,246,0.22)', v: (sys.mem_used_v || []).map(x => x / 1024**3) },
-  ], memTG || 96, memTG ? `${memTG.toFixed(0)}G` : '-');
+  document.getElementById('memSummaryText').innerHTML = `<strong>${memUG.toFixed(1)}</strong> / ${memTG.toFixed(1)} GiB`;
+  document.getElementById('memLegendText').innerHTML = `<span>应用 ${memUG.toFixed(1)} · 空闲 ${memFG.toFixed(1)} GiB</span><span>交换 ${swUG.toFixed(1)} / ${swTG.toFixed(0)} GiB</span>`;
+  renderWideCurvesSvg('memAreaBox', [
+    { color: '#c6a46c', fill: true, v: (sys.mem_used_v || []).map(x => x / 1024**3), width: 1.5 },
+  ], memTG || 96, 92, [memTG ? `${memTG.toFixed(0)}G` : '', '', '0']);
 
-  // 4. 网络上下双极速率图
   const net = p.network || {};
-  document.getElementById('netSummaryText').innerHTML = `↑ <strong>${fmtBytesRate(net.sent_bps_last)}</strong> 发送  ↓ <strong>${fmtBytesRate(net.recv_bps_last)}</strong> 接收`;
-  document.getElementById('netLegendText').textContent = `↑ 发送 · ↓ 接收 · 网卡: ${(net.interfaces || []).join(', ') || '-'}`;
-  renderNetworkBipolarSvg('netAreaBox', net.sent_bps_v || [], net.recv_bps_v || []);
+  document.getElementById('netSummaryText').innerHTML = `<span style="color:var(--ember)">↑ ${fmtBytesRate(net.sent_bps_last)}</span> · <span style="color:var(--steel)">↓ ${fmtBytesRate(net.recv_bps_last)}</span>`;
+  document.getElementById('netLegendText').innerHTML = `<span>↑ 上行 · ↓ 下行</span><span>${(net.interfaces || []).join(' · ') || '-'}</span>`;
+  renderNetBipolarSvg('netAreaBox', net.sent_bps_v || [], net.recv_bps_v || []);
+
+  // 主机硬件摘要（页签二）
+  const hwBox = document.getElementById('hwBox');
+  if (hwBox) {
+    hwBox.innerHTML = `
+      <div class="hw-item"><div class="l">主力 GPU</div><div class="v">${hw.primary_gpu || (accPrimary && accPrimary.model) || '-'}</div></div>
+      <div class="hw-item"><div class="l">处理器</div><div class="v">${hw.cpu_model || '-'} (${hw.cpu_cores || '-'}核 / ${hw.cpu_threads || '-'}线程)</div></div>
+      <div class="hw-item"><div class="l">系统内存</div><div class="v">${hw.ram_total_gib || '-'} GiB</div></div>
+      <div class="hw-item"><div class="l">操作系统</div><div class="v">${hw.os || '-'}</div></div>
+    `;
+  }
+  layoutHexGrid();
 }
 
-/* ==================== 实时调度刷新 ==================== */
 async function refreshState() {
   let data;
   try { data = await (await fetch('/api/gate/state')).json(); } catch { return; }
 
   const arb = data.arbiter || {};
+  const q = data.queue || { running: [], waiting: [] };
   lastFallbackGpu = arb.gpu || null;
-  document.getElementById('cooldownText').textContent = `${arb.cooldown_remaining_s ?? 0} s`;
+  if (lastFallbackGpu) {
+    const pushHist = (arr, v) => { arr.push(Number(v || 0)); if (arr.length > GPU_FB_HIST.maxLen) arr.shift(); };
+    pushHist(GPU_FB_HIST.util, lastFallbackGpu.util_pct);
+    pushHist(GPU_FB_HIST.used, lastFallbackGpu.used_mib);
+    pushHist(GPU_FB_HIST.temp, lastFallbackGpu.temp_c);
+  }
+  HEX_STATE.busy = (q.running || []).length > 0;
+
+  document.getElementById('cooldownText').textContent = `${arb.cooldown_remaining_s ?? 0}s`;
   document.getElementById('triggerText').textContent = arb.primary_reason || '无';
-  document.getElementById('scanInfo').textContent = `已自动扫描游戏目录: ${arb.scanned_game_count ?? 0}`;
+  document.getElementById('scanCount').textContent = `${arb.scanned_game_count ?? 0} 款`;
 
   const pill = document.getElementById('statusPill');
-  const q = data.queue || { running: [], waiting: [] };
-  if (arb.manual_paused) { pill.className = 'pill amber'; pill.textContent = '⏸ 人工暂停中'; }
-  else if (arb.preempted) { pill.className = 'pill red'; pill.textContent = `● P0 硬抢占 (${arb.primary_reason})`; }
-  else if ((q.running || []).length > 0) { pill.className = 'pill blue'; pill.textContent = '● 推理/渲染忙碌中'; }
-  else { pill.className = 'pill'; pill.textContent = '● 空闲就绪'; }
+  if (arb.manual_paused) { pill.className = 'status-pill warn'; pill.innerHTML = '<span class="s-dot"></span><span>人工暂停</span>'; }
+  else if (arb.preempted) { pill.className = 'status-pill danger'; pill.innerHTML = `<span class="s-dot"></span><span>P0 抢占 · ${arb.primary_reason}</span>`; }
+  else if ((q.running || []).length > 0) { pill.className = 'status-pill busy'; pill.innerHTML = '<span class="s-dot"></span><span>推理调度中</span>'; }
+  else { pill.className = 'status-pill'; pill.innerHTML = '<span class="s-dot"></span><span>空闲就绪</span>'; }
 
   const rm = data.running_models || [];
   document.getElementById('modelsChips').innerHTML = rm.length
-    ? rm.map(m => `<span class="chip">${m.model} (${m.state || 'ready'})</span>`).join('')
-    : `<span style="color:var(--muted);font-size:12px">当前无驻留模型</span>`;
+    ? rm.map(m => `<span class="model-chip">${m.model} · ${m.state === 'ready' ? '就绪' : m.state}</span>`).join('')
+    : `<span style="color:var(--fg-3)">当前无驻留模型</span>`;
 
+  // 队列渲染
   const all = [...(q.running || []), ...(q.waiting || [])];
   document.getElementById('queueCount').textContent = `在途 ${(q.running||[]).length} / 等待 ${(q.waiting||[]).length}`;
   document.getElementById('queueEmpty').style.display = all.length ? 'none' : 'block';
-  document.getElementById('queueBody').innerHTML = all.map(j => {
+  document.getElementById('queueList').innerHTML = all.map(j => {
     let badge = `<span class="badge">${j.status}</span>`;
-    if (j.status === 'running') badge = `<span class="badge running">运行中</span>`;
+    if (j.status === 'running') badge = `<span class="badge run"><span class="hx-wave gold"><i></i><i></i><i></i></span>运行中</span>`;
     else if (j.status === 'preempted_waiting') badge = `<span class="badge wait">挂起待恢复</span>`;
     else if (j.status === 'paused') badge = `<span class="badge paused">已暂停</span>`;
-    const rq = j.is_requeued ? ` <span class="badge requeue">队头重放×${j.preempt_count||1}</span>` : '';
+    const rq = j.is_requeued ? `<span class="badge rq">重放×${j.preempt_count||1}</span>` : '';
     const ops = j.status === 'running'
-      ? `<button class="sm danger" onclick="apiPost('/api/gate/jobs/${j.id}/cancel',{},'已取消')">取消</button>`
-      : `<button class="sm primary" onclick="apiPost('/api/gate/jobs/${j.id}/boost',{},'已置顶插队')">置顶</button>
-         <button class="sm" onclick="apiPost('/api/gate/jobs/${j.id}/priority',{delta:20},'已上调+20')">↑</button>
-         <button class="sm" onclick="apiPost('/api/gate/jobs/${j.id}/priority',{delta:-20},'已下调-20')">↓</button>
+      ? `<button class="btn icon-sm danger" title="取消" onclick="apiPost('/api/gate/jobs/${j.id}/cancel',{},'已取消')">✕</button>`
+      : `<button class="btn icon-sm gold" title="置顶插队" onclick="apiPost('/api/gate/jobs/${j.id}/boost',{},'已置顶插队')">⤒</button>
+         <button class="btn icon-sm" title="上调 +20" onclick="apiPost('/api/gate/jobs/${j.id}/priority',{delta:20},'已上调 +20')">↑</button>
+         <button class="btn icon-sm" title="下调 -20" onclick="apiPost('/api/gate/jobs/${j.id}/priority',{delta:-20},'已下调 -20')">↓</button>
          ${j.status === 'paused'
-           ? `<button class="sm" onclick="apiPost('/api/gate/jobs/${j.id}/resume',{},'已恢复')">恢复</button>`
-           : `<button class="sm" onclick="apiPost('/api/gate/jobs/${j.id}/pause',{},'已暂停')">暂停</button>`}
-         <button class="sm danger" onclick="apiPost('/api/gate/jobs/${j.id}/cancel',{},'已取消')">取消</button>`;
-    return `<tr><td>${badge}${rq}</td><td>${j.agent_id}</td><td>${j.model || j.kind}</td><td><strong>${j.effective_priority}</strong></td><td>${j.wait_seconds}s</td><td style="white-space:nowrap">${ops}</td></tr>`;
+           ? `<button class="btn icon-sm" title="恢复" onclick="apiPost('/api/gate/jobs/${j.id}/resume',{},'已恢复')">▶</button>`
+           : `<button class="btn icon-sm" title="暂停" onclick="apiPost('/api/gate/jobs/${j.id}/pause',{},'已暂停')">‖</button>`}
+         <button class="btn icon-sm danger" title="取消" onclick="apiPost('/api/gate/jobs/${j.id}/cancel',{},'已取消')">✕</button>`;
+    return `<div class="q-row">
+      <div class="q-main">
+        <div class="q-line1">${badge}${rq}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${j.agent_id} · ${j.model || j.kind}</span></div>
+        <div class="q-line2">权重 ${j.effective_priority} · 等待 ${j.wait_seconds}s · ${j.id}</div>
+      </div>
+      <div class="q-ops">${ops}</div>
+    </div>`;
   }).join('');
 
+  // 预设与香槟金细轨滑块（焦点在输入框时不重绘）
   const pri = data.priorities || {};
   document.getElementById('presetRow').innerHTML = Object.entries(pri.presets || {}).map(([k, v]) =>
-    `<button class="preset-btn ${pri.active_preset === k ? 'active' : ''}" title="${v.description||''}" onclick="apiPost('/api/gate/preset/${k}',{},'已切换预设：${v.label||k}')">${v.label || k}</button>`
+    `<button class="${pri.active_preset === k ? 'active' : ''}" title="${v.description||''}" onclick="apiPost('/api/gate/preset/${k}',{},'已切换预设：${v.label||k}')">${v.label || k}</button>`
   ).join('');
-  if (!document.activeElement || !document.activeElement.classList.contains('rule-input')) {
+  const activeTag = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.ruleInput;
+  if (!activeTag) {
     const agents = Object.entries(pri.agents || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    document.getElementById('rulesBody').innerHTML = agents.map(([k, v]) =>
-      `<tr><td>${k}</td><td><input class="rule-input" type="number" value="${v}" onchange="saveAgentWeight('${k}', this.value)" /></td><td><button class="sm danger" onclick="apiDelete('/api/gate/rules/agent/${encodeURIComponent(k)}','已删除 ${k}')">删</button></td></tr>`
+    const rmEl = document.getElementById('rulesMeta');
+    if (rmEl) rmEl.textContent = `共 ${agents.length} 项 · 即时写盘`;
+    document.getElementById('rulesList').innerHTML = agents.map(([k, v]) =>
+      `<div class="rule-item">
+        <span class="rule-name" title="${k}">${k}</span>
+        <input class="gold-slider" data-rule-input="1" type="range" min="0" max="150" step="5" value="${Math.min(150, Math.max(0, v))}" oninput="this.nextElementSibling.value=this.value" onchange="saveAgentWeight('${k}', this.value)" />
+        <input class="rule-num" data-rule-input="1" type="number" value="${v}" onchange="saveAgentWeight('${k}', this.value)" />
+        <button class="rule-del" title="删除 ${k}" onclick="apiDelete('/api/gate/rules/agent/${encodeURIComponent(k)}','已删除 ${k}')">✕</button>
+      </div>`
     ).join('');
   }
 
+  // P0 触发源与仲裁事件流
   const trigs = arb.triggers || [];
   document.getElementById('triggersBox').innerHTML = trigs.length
-    ? trigs.map(t => `<span class="pill red" style="margin-right:6px">${t.kind}: ${t.label} (${t.vram_mib} MiB)</span>`).join('')
-    : '<span style="color:var(--muted);font-size:12px">当前无 P0 抢占进程</span>';
+    ? trigs.map(t => `<span class="badge err">${t.kind}: ${t.label} (${t.vram_mib} MiB)</span>`).join('')
+    : '<span style="color:var(--fg-3)">当前无 P0 抢占进程 · 自动守护中</span>';
 
-  document.getElementById('recentBody').innerHTML = (data.recent_jobs || []).slice(0, 8).map(j =>
-    `<tr><td style="font-family:monospace">${j.id}</td><td>${j.agent_id}</td><td>${j.model || j.kind}</td><td>${j.status}</td><td>${j.preempt_count || 0}</td></tr>`
-  ).join('');
-
-  document.getElementById('eventsBox').innerHTML = (data.events || []).map(e =>
-    `<div class="evt ${e.level || 'info'}"><span class="ts">${fmtTime(e.ts)}</span><span class="msg">[${e.category}] ${e.message}</span></div>`
+  document.getElementById('eventsBox').innerHTML = (data.events || []).slice(0, 18).map(e =>
+    `<div class="evt-row ${e.level || 'info'}"><span class="evt-ts">${fmtTime(e.ts)}</span><span class="evt-msg">[${e.category}] ${e.message}</span></div>`
   ).join('');
 }
 
-/* ==================== 用量与性能统计（SVG 原生绘制） ==================== */
+/* ==================== 用量与性能统计页 ==================== */
 async function refreshAnalytics() {
   const model = document.getElementById('modelFilter').value || '';
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
@@ -873,17 +1463,14 @@ async function refreshAnalytics() {
 
   const sel = document.getElementById('modelFilter');
   const prev = sel.value;
-  const opts = ['<option value="">全部模型</option>'].concat(
-    (data.recorded_models || []).map(m => `<option value="${m}">${m}</option>`)
-  );
-  sel.innerHTML = opts.join('');
+  sel.innerHTML = ['<option value="">全部模型</option>'].concat((data.recorded_models || []).map(m => `<option value="${m}">${m}</option>`)).join('');
   sel.value = prev;
 
   const s = data.summary || {};
   document.getElementById('kpiReq').textContent = fmtNum(s.requests);
   document.getElementById('kpiReqSub').textContent = `${s.http_errors || 0} 次 HTTP 错误`;
   document.getElementById('kpiIn').textContent = fmtNum(s.input_tokens);
-  document.getElementById('kpiInSub').textContent = `含缓存复用 · 提示 ${s.prefill_tps || 0} t/s`;
+  document.getElementById('kpiInSub').textContent = `提示速度 ${s.prefill_tps || 0} t/s`;
   document.getElementById('kpiCache').textContent = fmtNum(s.cache_tokens);
   document.getElementById('kpiCacheSub').textContent = `命中率 ${s.cache_hit_rate || 0}%`;
   document.getElementById('kpiOut').textContent = fmtNum(s.output_tokens);
@@ -895,15 +1482,12 @@ async function refreshAnalytics() {
   renderHeatmap(data.hourly_tokens || []);
   renderReqChart(data.buckets || []);
   renderActivityTable(data.activity || {});
-  if (activeSub === 'perf') refreshPerformance();
 }
 
 function renderTokenChart(buckets) {
   const el = document.getElementById('tokChart');
-  const W = 720, H = 210, padL = 42, padR = 40, padT = 14, padB = 26;
-  const pw = W - padL - padR, ph = H - padT - padB;
+  const W = 720, H = 200, padL = 42, padR = 40, padT = 14, padB = 26, pw = W - padL - padR, ph = H - padT - padB;
   if (!buckets.length) { el.innerHTML = '<div class="empty">暂无统计数据</div>'; return; }
-
   let valsA, valsB, maxY;
   if (tokMode === 'rate') {
     valsA = buckets.map(b => b.prompt_ms > 0 ? (b.timed_input_tokens / (b.prompt_ms / 1000)) : 0);
@@ -915,36 +1499,40 @@ function renderTokenChart(buckets) {
     maxY = Math.max(10, ...buckets.map((_, i) => valsA[i] + valsB[i])) * 1.15;
   }
   const hitRates = buckets.map(b => b.input_tokens > 0 ? (b.cache_tokens / b.input_tokens) * 100 : 0);
-  const bw = Math.max(2, (pw / buckets.length) * 0.72);
+  const bw = Math.max(2, (pw / buckets.length) * 0.68);
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">`;
   for (let g = 0; g <= 4; g++) {
     const y = padT + ph - (ph * g) / 4;
-    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#202838" stroke-width="1"/>`;
-    svg += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#7c8aa0">${fmtNum(Math.round((maxY * g) / 4))}</text>`;
-    svg += `<text x="${W - padR + 6}" y="${y + 4}" text-anchor="start" font-size="10" fill="#2dd4bf">${g * 25}%</text>`;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#191f27"/>`;
+    svg += `<text x="${padL - 6}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="#8d99a6" font-family="monospace">${fmtNum(Math.round((maxY * g) / 4))}</text>`;
+    svg += `<text x="${W - padR + 6}" y="${y + 3}" text-anchor="start" font-size="9.5" fill="#b8a37e" font-family="monospace">${g * 25}%</text>`;
   }
-  const linePts = [];
+  const pts = [];
+  const lastIdx = buckets.length - 1;
+  const lastCx = padL + (pw / buckets.length) * (lastIdx + 0.5);
+  const labelStep = Math.max(1, Math.ceil(buckets.length / 6));
+  let prevLabelX = -999;
   buckets.forEach((b, i) => {
     const cx = padL + (pw / buckets.length) * (i + 0.5);
     const x = cx - bw / 2;
+    const hA = (valsA[i] / maxY) * ph, hB = (valsB[i] / maxY) * ph;
     if (tokMode === 'rate') {
-      const hA = (valsA[i] / maxY) * ph, hB = (valsB[i] / maxY) * ph;
-      svg += `<rect x="${x}" y="${padT + ph - hA}" width="${bw/2}" height="${hA}" fill="#3b82f6"><title>${fmtShortDate(b.start)} 提示: ${valsA[i].toFixed(1)} t/s</title></rect>`;
-      svg += `<rect x="${x + bw/2}" y="${padT + ph - hB}" width="${bw/2}" height="${hB}" fill="#f59e0b"><title>${fmtShortDate(b.start)} 生成: ${valsB[i].toFixed(1)} t/s</title></rect>`;
+      svg += `<rect x="${x}" y="${padT+ph-hA}" width="${bw/2}" height="${hA}" fill="#6e9cc9"/>`;
+      svg += `<rect x="${x+bw/2}" y="${padT+ph-hB}" width="${bw/2}" height="${hB}" fill="#c6a46c"/>`;
     } else {
-      const hA = (valsA[i] / maxY) * ph, hB = (valsB[i] / maxY) * ph;
-      svg += `<rect x="${x}" y="${padT + ph - hA}" width="${bw}" height="${hA}" fill="#3b82f6"><title>${fmtShortDate(b.start)} 输入: ${valsA[i]} 输出: ${valsB[i]}</title></rect>`;
-      svg += `<rect x="${x}" y="${padT + ph - hA - hB}" width="${bw}" height="${hB}" fill="#f59e0b"><title>${fmtShortDate(b.start)} 输入: ${valsA[i]} 输出: ${valsB[i]}</title></rect>`;
+      svg += `<rect x="${x}" y="${padT+ph-hA}" width="${bw}" height="${hA}" fill="#6e9cc9"/>`;
+      svg += `<rect x="${x}" y="${padT+ph-hA-hB}" width="${bw}" height="${hB}" fill="#c6a46c"/>`;
     }
-    const ry = padT + ph - (Math.min(100, hitRates[i]) / 100) * ph;
-    if (b.input_tokens > 0) linePts.push(`${cx.toFixed(1)},${ry.toFixed(1)}`);
-    if (i === 0 || i === buckets.length - 1 || i % Math.max(1, Math.floor(buckets.length / 5)) === 0) {
-      svg += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#7c8aa0">${fmtShortDate(b.start)}</text>`;
+    if (b.input_tokens > 0) pts.push([cx, padT + ph - (Math.min(100, hitRates[i]) / 100) * ph]);
+    const isEdge = i === 0 || i === lastIdx;
+    const okInterior = !isEdge && (i % labelStep === 0) && (cx - prevLabelX >= 68) && (lastCx - cx >= 68);
+    if (isEdge || okInterior) {
+      svg += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="9.5" fill="#8d99a6" font-family="monospace">${fmtShortDate(b.start)}</text>`;
+      prevLabelX = cx;
     }
   });
-  if (linePts.length > 1) svg += `<polyline fill="none" stroke="#2dd4bf" stroke-width="2" points="${linePts.join(' ')}"/>`;
-  svg += `</svg>`;
-  el.innerHTML = svg;
+  if (pts.length > 1) svg += `<path d="${smoothPath(pts)}" fill="none" stroke="#b8a37e" stroke-width="1.8"/>`;
+  el.innerHTML = svg + `</svg>`;
 }
 
 function renderModelDonut(models) {
@@ -955,31 +1543,22 @@ function renderModelDonut(models) {
   const useReq = totalTok === 0;
   const denom = useReq ? active.reduce((acc, m) => acc + m.requests, 0) : totalTok;
   const R = 58, C = 2 * Math.PI * R;
-  let offset = 0;
-  let segs = '';
+  let offset = 0, segs = '';
   const items = active.map((m, i) => {
     const val = useReq ? m.requests : m.total_tokens;
     const len = denom > 0 ? (val / denom) * C : 0;
-    const col = COLORS[i % COLORS.length];
-    segs += `<circle cx="76" cy="76" r="${R}" fill="none" stroke="${col}" stroke-width="18" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-offset}" transform="rotate(-90 76 76)"/>`;
+    const col = CHART_COLORS[i % CHART_COLORS.length];
+    segs += `<circle cx="76" cy="76" r="${R}" fill="none" stroke="${col}" stroke-width="16" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-offset}" transform="rotate(-90 76 76)"/>`;
     offset += len;
     const pct = denom > 0 ? ((val / denom) * 100).toFixed(1) : '0.0';
-    return `<div class="legend-item"><span class="legend-left"><span class="dot" style="background:${col}"></span><span class="legend-name" title="${m.model}">${m.model}</span></span><span style="color:var(--muted)">${useReq ? m.requests + '次' : fmtNum(m.total_tokens)} · ${pct}%</span></div>`;
+    return `<div class="legend-item"><span class="legend-left"><span class="dot" style="background:${col}"></span><span class="legend-name" title="${m.model}">${m.model}</span></span><span class="legend-val">${useReq ? m.requests + '次' : fmtNum(m.total_tokens)} · ${pct}%</span></div>`;
   }).join('');
-  el.innerHTML = `
-    <svg width="152" height="152" viewBox="0 0 152 152">
-      <circle cx="76" cy="76" r="${R}" fill="none" stroke="#1e2533" stroke-width="18"/>
-      ${segs}
-      <text x="76" y="73" text-anchor="middle" font-size="20" font-weight="700" fill="#e8edf5">${fmtNum(denom)}</text>
-      <text x="76" y="92" text-anchor="middle" font-size="11" fill="#8b97ab">${useReq ? '次请求' : 'tokens'}</text>
-    </svg>
-    <div class="legend">${items}</div>
-  `;
+  el.innerHTML = `<svg width="152" height="152" viewBox="0 0 152 152"><circle cx="76" cy="76" r="${R}" fill="none" stroke="#181e26" stroke-width="16"/>${segs}<text x="76" y="73" text-anchor="middle" font-size="20" font-weight="600" fill="#e0c79c" font-family="monospace">${fmtNum(denom)}</text><text x="76" y="92" text-anchor="middle" font-size="11" fill="#74808c">${useReq ? '次请求' : 'tokens'}</text></svg><div class="legend">${items}</div>`;
 }
 
 function renderHeatmap(hourly) {
   const el = document.getElementById('heatmapBox');
-  if (!hourly.length) { el.innerHTML = '<div class="empty">暂无小时级统计数据</div>'; return; }
+  if (!hourly.length) { el.innerHTML = '<div class="empty">暂无小时级统计</div>'; return; }
   const valOf = h => hmMode === 'input' ? (h.input_tokens || 0) : (hmMode === 'output' ? (h.output_tokens || 0) : ((h.input_tokens || 0) + (h.output_tokens || 0)));
   const colsMap = new Map();
   let maxV = 0;
@@ -996,155 +1575,84 @@ function renderHeatmap(hourly) {
   for (let hr = 0; hr < 24; hr++) {
     for (let c = 0; c < cols.length; c++) {
       const cell = colsMap.get(cols[c])[hr];
-      let bg = '#1d2432', title = `${cols[c]} ${hr}:00 — 0`;
+      let bg = '#151920', title = `${cols[c]} ${hr}:00 — 0`;
       if (cell) {
         title = `${cell.dk} ${String(cell.hr).padStart(2,'0')}:00 — ${cell.v} tokens (${cell.req} 次)`;
         if (cell.v > 0 && maxV > 0) {
-          const ratio = cell.v / maxV;
-          const alpha = 0.28 + ratio * 0.72;
-          bg = `rgba(45, 212, 191, ${alpha.toFixed(2)})`;
+          const [r, g, b] = heatRgb(0.32 + (cell.v / maxV) * 0.68);
+          bg = `rgb(${r},${g},${b})`;
         }
       }
       cells += `<div class="hm-cell" style="background:${bg}" title="${title}"></div>`;
     }
   }
-  el.innerHTML = `
-    <div class="heatmap-grid">
-      <div class="hm-ylabels"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div>
-      <div class="hm-cells" style="grid-template-columns:repeat(${cols.length}, minmax(0, 1fr))">${cells}</div>
-    </div>
-    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:8px">
-      <span>${cols[0]} → ${cols[cols.length-1]}</span>
-      <span>峰值 ${fmtNum(maxV)} tokens/小时</span>
-    </div>`;
+  el.innerHTML = `<div class="hm-grid"><div class="hm-y"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div><div class="hm-cells" style="grid-template-columns:repeat(${cols.length}, minmax(0, 1fr))">${cells}</div></div><div class="sub-foot"><span>${cols[0]} → ${cols[cols.length-1]}</span><span>峰值 ${fmtNum(maxV)} tokens/小时</span></div>`;
 }
 
 function renderReqChart(buckets) {
   const el = document.getElementById('reqChart');
-  const W = 540, H = 210, padL = 34, padR = 14, padT = 14, padB = 26;
-  const pw = W - padL - padR, ph = H - padT - padB;
+  const W = 540, H = 200, padL = 34, padR = 14, padT = 14, padB = 26, pw = W - padL - padR, ph = H - padT - padB;
   if (!buckets.length) { el.innerHTML = '<div class="empty">暂无请求数据</div>'; return; }
   const maxY = Math.max(4, ...buckets.map(b => b.requests || 0)) * 1.2;
-  const bw = Math.max(2, (pw / buckets.length) * 0.7);
+  const bw = Math.max(2, (pw / buckets.length) * 0.68);
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">`;
   for (let g = 0; g <= 4; g++) {
     const y = padT + ph - (ph * g) / 4;
-    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#202838" stroke-width="1"/>`;
-    svg += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#7c8aa0">${Math.round((maxY * g) / 4)}</text>`;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="#191f27"/>`;
+    svg += `<text x="${padL-6}" y="${y+3}" text-anchor="end" font-size="9.5" fill="#74808c" font-family="monospace">${Math.round((maxY * g) / 4)}</text>`;
   }
+  const lastIdx = buckets.length - 1;
+  const lastCx = padL + (pw / buckets.length) * (lastIdx + 0.5);
+  const labelStep = Math.max(1, Math.ceil(buckets.length / 5));
+  let prevLabelX = -999;
   buckets.forEach((b, i) => {
     const cx = padL + (pw / buckets.length) * (i + 0.5);
     const ok = Math.max(0, (b.requests || 0) - (b.http_errors || 0));
     const err = Math.max(0, b.http_errors || 0);
     const hOk = (ok / maxY) * ph, hErr = (err / maxY) * ph;
-    svg += `<rect x="${cx - bw/2}" y="${padT + ph - hOk}" width="${bw}" height="${hOk}" fill="#3b82f6"><title>${fmtShortDate(b.start)} 正常: ${ok} 错误: ${err}</title></rect>`;
-    svg += `<rect x="${cx - bw/2}" y="${padT + ph - hOk - hErr}" width="${bw}" height="${hErr}" fill="#ef4444"/>`;
-    if (i === 0 || i === buckets.length - 1 || i % Math.max(1, Math.floor(buckets.length / 4)) === 0) {
-      svg += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#7c8aa0">${fmtShortDate(b.start)}</text>`;
+    svg += `<rect x="${cx-bw/2}" y="${padT+ph-hOk}" width="${bw}" height="${hOk}" fill="#c6a46c"/>`;
+    svg += `<rect x="${cx-bw/2}" y="${padT+ph-hOk-hErr}" width="${bw}" height="${hErr}" fill="#d95770"/>`;
+    const isEdge = i === 0 || i === lastIdx;
+    const okInterior = !isEdge && (i % labelStep === 0) && (cx - prevLabelX >= 68) && (lastCx - cx >= 68);
+    if (isEdge || okInterior) {
+      svg += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="9.5" fill="#8d99a6" font-family="monospace">${fmtShortDate(b.start)}</text>`;
+      prevLabelX = cx;
     }
   });
-  svg += `</svg>`;
-  el.innerHTML = svg;
+  el.innerHTML = svg + `</svg>`;
 }
 
 function renderActivityTable(act) {
   const entries = act.entries || [];
   document.getElementById('actTotal').textContent = `共 ${act.total || entries.length} 条`;
   document.getElementById('actEmpty').style.display = entries.length ? 'none' : 'block';
-  document.getElementById('actBody').innerHTML = entries.map(e => `
-    <tr>
-      <td style="white-space:nowrap;color:var(--muted)">${fmtDateTime(e.timestamp)}</td>
-      <td>${e.model}</td>
-      <td><span class="badge">${e.task_zh}</span></td>
-      <td><span class="badge ${e.status >= 400 ? 'err' : 'ok'}">${e.status}</span></td>
-      <td>${e.input_tokens}</td>
-      <td>${e.cache_tokens}</td>
-      <td>${e.output_tokens}</td>
-      <td>${e.reasoning_tokens}</td>
-      <td>${e.tokens_per_second !== null ? e.tokens_per_second + ' t/s' : '-'}</td>
-      <td>${(e.duration_ms / 1000).toFixed(2)}s</td>
-    </tr>
-  `).join('');
+  document.getElementById('actBody').innerHTML = entries.map(e => `<tr>
+    <td style="color:var(--fg-3);white-space:nowrap">${fmtDateTime(e.timestamp)}</td>
+    <td>${e.model}</td>
+    <td><span class="badge">${e.task_zh}</span></td>
+    <td><span class="badge ${e.status >= 400 ? 'err' : 'ok'}">${e.status}</span></td>
+    <td>${e.input_tokens}</td><td>${e.cache_tokens}</td><td>${e.output_tokens}</td><td>${e.reasoning_tokens}</td>
+    <td>${e.tokens_per_second !== null ? e.tokens_per_second + ' t/s' : '-'}</td>
+    <td>${(e.duration_ms / 1000).toFixed(2)}s</td>
+  </tr>`).join('');
 }
 
-/* ==================== 硬件与性能曲线 ==================== */
-function drawLineChart(elId, lines, maxFixed) {
-  const el = document.getElementById(elId);
-  const valid = lines.filter(l => l.v && l.v.length);
-  if (!valid.length) { el.innerHTML = '<div class="empty">等待采样数据…</div>'; return; }
-  const W = 560, H = 200, padL = 42, padR = 14, padT = 16, padB = 22;
-  const pw = W - padL - padR, ph = H - padT - padB;
-  const maxY = maxFixed || Math.max(10, ...valid.flatMap(l => l.v)) * 1.15;
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">`;
-  for (let g = 0; g <= 4; g++) {
-    const y = padT + ph - (ph * g) / 4;
-    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#202838" stroke-width="1"/>`;
-    svg += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#7c8aa0">${Math.round((maxY * g) / 4)}</text>`;
-  }
-  valid.forEach(l => {
-    const pts = l.v.map((val, i) => {
-      const x = padL + (l.v.length > 1 ? (i / (l.v.length - 1)) * pw : pw / 2);
-      const y = padT + ph - (Math.min(maxY, Math.max(0, val)) / maxY) * ph;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-    svg += `<polyline fill="none" stroke="${l.color}" stroke-width="2" points="${pts}"/>`;
-  });
-  const leg = valid.map((l, i) => `<text x="${padL + i * 115}" y="11" font-size="10" fill="${l.color}">● ${l.label}</text>`).join('');
-  svg += leg + `</svg>`;
-  el.innerHTML = svg;
+/* 启动初始化与定时器 */
+layoutHexGrid();
+bindHexEvents();
+requestAnimationFrame(tickHexFrame);
+if (window.ResizeObserver) {
+  const hs = document.querySelector('.hex-stage');
+  if (hs) new ResizeObserver(() => requestAnimationFrame(layoutHexGrid)).observe(hs);
 }
+window.addEventListener('resize', () => { layoutHexGrid(); if (activeTab === 'dispatch') refreshLivePerf(); });
 
-async function refreshPerformance() {
-  let p;
-  try { p = await (await fetch('/api/gate/performance')).json(); } catch { return; }
-  if (!p.available) {
-    document.getElementById('gpuPerfChart').innerHTML = '<div class="empty">性能监测不可用（请确认 llama-swap 正在运行）</div>';
-    return;
-  }
-  const gm = (p.gpu && p.gpu.metrics) || {};
-  const memTotal = ((gm['gpu.mem.total'] || {}).last || 34190917632);
-  const memPctV = ((gm['gpu.mem.used'] || {}).v || []).map(x => (x / memTotal) * 100);
-  const utilV = (gm['gpu.util'] || {}).v || [];
-  document.getElementById('perfGpuNow').textContent = `利用率 ${Math.round((gm['gpu.util']||{}).last || 0)}% · 显存 ${(((gm['gpu.mem.used']||{}).last || 0)/1024**3).toFixed(1)} GiB`;
-  drawLineChart('gpuPerfChart', [
-    { label: 'GPU 利用率%', color: '#3b82f6', v: utilV },
-    { label: '显存占用%', color: '#a855f7', v: memPctV },
-  ], 100);
-
-  const tempV = (gm['gpu.temp'] || {}).v || [];
-  const powV = (gm['gpu.power'] || {}).v || [];
-  const powLim = (gm['gpu.power.limit'] || {}).last || 575;
-  document.getElementById('perfThermNow').textContent = `${Math.round((gm['gpu.temp']||{}).last || 0)}°C · ${Math.round((gm['gpu.power']||{}).last || 0)}W / ${Math.round(powLim)}W`;
-  drawLineChart('thermPerfChart', [
-    { label: '温度 (°C)', color: '#f59e0b', v: tempV },
-    { label: '功耗 (W)', color: '#2dd4bf', v: powV },
-  ], Math.max(100, powLim));
-
-  const sys = p.system || {};
-  const memUsedG = (sys.mem_used_bytes || 0) / 1024**3;
-  const memTotalG = (sys.mem_total_bytes || 1) / 1024**3;
-  document.getElementById('perfSysNow').textContent = `CPU ${sys.cpu_avg_pct || 0}% · 内存 ${memUsedG.toFixed(1)} / ${memTotalG.toFixed(1)} GiB`;
-  drawLineChart('cpuPerfChart', [
-    { label: 'CPU 平均%', color: '#22c55e', v: sys.cpu_v || [] },
-  ], 100);
-
-  const hw = p.hardware || {};
-  document.getElementById('hwBox').innerHTML = `
-    <div class="hw-item"><div class="l">主力 GPU</div><div class="v">${hw.primary_gpu || '-'}</div></div>
-    <div class="hw-item"><div class="l">处理器</div><div class="v">${hw.cpu_model || '-'} (${hw.cpu_cores || '-'}核/${hw.cpu_threads || '-'}线程)</div></div>
-    <div class="hw-item"><div class="l">系统内存</div><div class="v">${hw.ram_total_gib || '-'} GiB</div></div>
-    <div class="hw-item"><div class="l">操作系统</div><div class="v">${hw.os || '-'}</div></div>
-  `;
-}
-
-refreshState();
-refreshLivePerf();
+(async () => { await refreshState(); await refreshLivePerf(); })();
 setInterval(refreshState, 2000);
 setInterval(() => {
   if (activeTab === 'dispatch') refreshLivePerf();
   else refreshAnalytics();
-}, 5000);
-window.addEventListener('resize', () => { if (activeTab === 'dispatch') refreshLivePerf(); });
+}, 4000);
 </script>
 </body>
 </html>
