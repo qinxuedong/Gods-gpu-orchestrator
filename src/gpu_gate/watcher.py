@@ -70,6 +70,9 @@ class ArbiterStatus:
                 "total_mib": self.gpu.total_mib,
                 "util_pct": self.gpu.util_pct,
                 "temp_c": self.gpu.temp_c,
+                "power_w": self.gpu.power_w,
+                "power_limit_w": self.gpu.power_limit_w,
+                "fan_pct": self.gpu.fan_pct,
             },
             "last_check_ts": self.last_check_ts,
         }

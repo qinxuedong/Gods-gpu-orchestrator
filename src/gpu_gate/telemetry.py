@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import psutil
 
 from .config import GateConfig
 
@@ -404,6 +405,20 @@ class TelemetryAggregator:
         net_t_r, recv_bps_v = _agg_rate("net.recv")
         net_t = net_t_s or net_t_r
 
+        # 读取物理活跃网卡的协商链路速率（Mbps），跳过虚拟隧道与 Windows 4294Mbps 哨兵值
+        link_speeds: dict[str, int] = {}
+        try:
+            if_stats = psutil.net_if_stats()
+            for name in net_names:
+                nl = name.lower()
+                if any(k in nl for k in ("tailscale", "mihomo", "meta", "tun", "tap", "loopback", "vethernet")):
+                    continue
+                st = if_stats.get(name)
+                if st and st.isup and 0 < st.speed < 4294:
+                    link_speeds[name] = int(st.speed)
+        except Exception:
+            link_speeds = {}
+
         hw_summary = None
         if hw:
             cpu_info = hw.get("cpu") or {}
@@ -454,6 +469,7 @@ class TelemetryAggregator:
             },
             "network": {
                 "interfaces": net_names,
+                "link_speeds_mbps": link_speeds,
                 "t": net_t,
                 "sent_bps_v": sent_bps_v,
                 "recv_bps_v": recv_bps_v,
