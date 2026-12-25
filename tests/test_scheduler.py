@@ -138,3 +138,22 @@ def test_preset_drag_order_and_delete_cleanup(tmp_path: Path) -> None:
     switched = reloaded.apply_preset("creative", persist=True)
     assert switched["agents"]["solo-high"] == 20
     assert switched["agents"]["antigravity"] > switched["agents"]["comfyui"]
+
+
+def test_preset_groups_dedup_cross_move_and_rename(tmp_path: Path) -> None:
+    cfg = _make_cfg(tmp_path)
+    # 故意传入重复项 comfyui（同时在 coding 和 creative），验证全局去重且高亮列整组绝对优先
+    updated = cfg.set_preset_groups(
+        {"coding": ["comfyui", "antigravity"], "creative": ["comfyui", "n8n"]},
+        active_preset="creative",
+        persist=True,
+    )
+    assert updated["presets"]["coding"]["agents"].keys() == {"comfyui", "antigravity"}
+    assert "comfyui" not in updated["presets"]["creative"]["agents"]
+    assert list(updated["presets"]["creative"]["agents"].keys()) == ["n8n"]
+    # 高亮列 creative 中的 n8n 必须严格高于非高亮列 coding 中的 comfyui 与 antigravity
+    assert updated["agents"]["n8n"] > updated["agents"]["comfyui"] > updated["agents"]["antigravity"]
+
+    # 双击重命名持久化
+    cfg.rename_preset("creative", "视觉生成", persist=True)
+    assert GateConfig(cfg.path).priorities["presets"]["creative"]["label"] == "视觉生成"

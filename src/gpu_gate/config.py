@@ -208,6 +208,76 @@ class GateConfig:
                 self._save_base_priorities(pri)
             return copy.deepcopy(pri)
 
+    def set_preset_groups(
+        self,
+        groups: dict[str, list[str]],
+        *,
+        active_preset: str | None = None,
+        persist: bool = True,
+    ) -> dict[str, Any]:
+        """更新去重后的三列归属分组：每个软件全局仅归属 1 列，高亮列整组优先级严格高于其他列。"""
+        with self._lock:
+            pri = copy.deepcopy(self.data.get("priorities", {}))
+            presets = pri.get("presets") or {}
+            if active_preset is not None:
+                if active_preset not in presets:
+                    raise KeyError(f"未知场景预设: {active_preset}")
+                pri["active_preset"] = active_preset
+            cur_active = pri.get("active_preset") or next(iter(presets), "")
+
+            seen: set[str] = set()
+            deduped: dict[str, list[str]] = {}
+            for pk in presets:
+                deduped[pk] = []
+                for raw in groups.get(pk) or []:
+                    key = str(raw).strip().lower()
+                    if key and key not in seen:
+                        seen.add(key)
+                        deduped[pk].append(key)
+
+            # 按“高亮列优先、其余列顺延”生成全局严格递减权重，保证高亮列整组绝对优先
+            ordered_cols = ([cur_active] if cur_active in deduped else []) + [
+                pk for pk in deduped if pk != cur_active
+            ]
+            ordered_all: list[str] = []
+            for pk in ordered_cols:
+                ordered_all.extend(deduped[pk])
+
+            default_p = int(pri.get("default_priority", 20))
+            top = max(150, default_p + len(ordered_all) * 2)
+            span = max(1, len(ordered_all) - 1)
+            weight_map: dict[str, int] = {}
+            for i, name in enumerate(ordered_all):
+                weight_map[name] = top if len(ordered_all) == 1 else int(top - round(i * (top - default_p) / span))
+
+            for pk, items in deduped.items():
+                presets[pk]["agents"] = {name: weight_map[name] for name in items}
+            pri["presets"] = presets
+            pri["agents"] = weight_map
+            self.data["priorities"] = pri
+            if persist:
+                self._save_base_priorities(pri)
+            return copy.deepcopy(pri)
+
+    def rename_preset(self, preset_name: str, label: str, persist: bool = True) -> dict[str, Any]:
+        """重命名场景预设板块显示名称并原子写盘。"""
+        clean = (label or "").strip()
+        if not clean:
+            raise ValueError("预设名称不能为空")
+        if len(clean) > 24:
+            clean = clean[:24]
+        with self._lock:
+            pri = copy.deepcopy(self.data.get("priorities", {}))
+            presets = pri.get("presets") or {}
+            if preset_name not in presets:
+                raise KeyError(f"未知场景预设: {preset_name}")
+            presets[preset_name]["label"] = clean
+            pri["presets"] = presets
+            self.data["priorities"] = pri
+            if persist:
+                self._save_base_priorities(pri)
+            return copy.deepcopy(pri)
+
     def apply_preset(self, preset_name: str, persist: bool = True) -> dict[str, Any]:
         """一键切换预设场景（如 coding / creative / audio），防止前一预设的高权重泄漏覆盖新预设。"""
         with self._lock:
