@@ -82,6 +82,30 @@ def _norm_path(p: str) -> str:
     return (p or "").replace("/", "\\").lower()
 
 
+def has_ancestor_exe(
+    pid: int,
+    procs_by_pid: dict[int, ProcessSnapshot],
+    ancestor_exes: set[str],
+    max_depth: int = 16,
+) -> bool:
+    """检查指定进程的祖先进程链是否包含任意托管父进程名（防环路、限深度）。"""
+    if not ancestor_exes:
+        return False
+    cur = procs_by_pid.get(pid)
+    visited: set[int] = {pid}
+    for _ in range(max_depth):
+        if cur is None or cur.ppid <= 0 or cur.ppid in visited:
+            return False
+        visited.add(cur.ppid)
+        parent = procs_by_pid.get(cur.ppid)
+        if parent is None:
+            return False
+        if parent.name.lower() in ancestor_exes:
+            return True
+        cur = parent
+    return False
+
+
 def detect_triggers(
     cfg_pre: dict,
     procs: list[ProcessSnapshot],
@@ -94,9 +118,14 @@ def detect_triggers(
     dcc2 = {x.lower() for x in (cfg_pre.get("dcc_mode2_exes") or [])}
     dcc2_sub = [x.lower() for x in (cfg_pre.get("dcc_mode2_substrings") or [])]
     excluded_exes = {x.lower() for x in (cfg_pre.get("excluded_exes") or [])}
+    managed_only_exes = {x.lower() for x in (cfg_pre.get("managed_only_excluded_exes") or [])}
+    managed_parents = {
+        x.lower() for x in (cfg_pre.get("managed_parent_exes") or ["llama-swap.exe", "llama-swap"])
+    }
     excluded_cmd = [x.lower() for x in (cfg_pre.get("excluded_cmdline_substrings") or [])]
     mode2_thresh = float(cfg_pre.get("mode2_vram_threshold_mib", 2500))
     unknown_thresh = float(cfg_pre.get("unknown_vram_threshold_mib", 4000))
+    procs_by_pid = {p.pid: p for p in procs}
 
     triggers: list[PreemptTrigger] = []
     seen_keys: set[tuple[str, str]] = set()
@@ -128,10 +157,17 @@ def detect_triggers(
                 )
                 break
 
-        # 排除平台自身、系统合成与启动器进程
-        is_excluded = name_l in excluded_exes or any(sub in cmd_l for sub in excluded_cmd)
-        if is_excluded:
-            continue
+        # 排除平台自身、系统合成与启动器进程；
+        # 若进程列入 managed_only_excluded_exes，则仅在确认由 llama-swap 托管拉起时才放行。
+        is_unmanaged_engine = False
+        if name_l in managed_only_exes:
+            if has_ancestor_exe(p.pid, procs_by_pid, managed_parents):
+                continue
+            is_unmanaged_engine = True
+        else:
+            is_excluded = name_l in excluded_exes or any(sub in cmd_l for sub in excluded_cmd)
+            if is_excluded:
+                continue
 
         # 2. 自动扫描游戏目录（Steam / Epic / 独立游戏）
         if exe_l:
@@ -179,15 +215,20 @@ def detect_triggers(
                 )
             continue
 
-        # 5. 未知原生 GPU 程序兜底（单进程显存突增 > unknown_thresh）
+        # 5. 未知原生 GPU 程序 / 非 llama-swap 托管外部引擎兜底（单进程显存突增 > unknown_thresh）
         if vram > unknown_thresh:
+            detail_msg = (
+                f"非 llama-swap 托管的外部进程，显存 {vram:.0f} MiB > 阈值 {unknown_thresh:.0f} MiB"
+                if is_unmanaged_engine
+                else f"未知进程显存 {vram:.0f} MiB > 阈值 {unknown_thresh:.0f} MiB"
+            )
             _push(
                 PreemptTrigger(
                     kind="unknown_gpu",
                     label=p.name or f"pid-{p.pid}",
                     pid=p.pid,
                     vram_mib=vram,
-                    detail=f"未知进程显存 {vram:.0f} MiB > 阈值 {unknown_thresh:.0f} MiB",
+                    detail=detail_msg,
                 )
             )
 
