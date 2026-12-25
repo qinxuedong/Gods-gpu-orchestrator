@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from gpu_gate.config import GateConfig
-from gpu_gate.gpu_monitor import GpuStats, ProcessSnapshot, parse_steam_library_paths
+from gpu_gate.gpu_monitor import GpuStats, ProcessSnapshot, _opt_float, _opt_int, parse_steam_library_paths, query_gpu_stats
 from gpu_gate.watcher import PreemptionArbiter, detect_triggers
 
 
@@ -108,3 +108,22 @@ def test_parse_steam_library_vdf(tmp_path: Path) -> None:
     )
     libs = parse_steam_library_paths(vdf)
     assert [str(p).replace("\\", "/") for p in libs] == ["/mock/lib-a", "/mock/lib-b"]
+
+
+def test_query_gpu_stats_parses_power_and_fan(monkeypatch) -> None:
+    import subprocess
+
+    sample = "3646, 28961, 32607, 7, 44.65, 58.16, 575.00, 0\n"
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: sample)
+    st = query_gpu_stats()
+    assert st.used_mib == 3646
+    assert st.total_mib == 32607
+    assert st.util_pct == 7
+    assert st.temp_c == 45
+    assert st.power_w == 58.16
+    assert st.power_limit_w == 575.0
+    assert st.fan_pct == 0
+
+    assert _opt_float("[N/A]") is None
+    assert _opt_int("Not Supported") is None
+    assert _opt_float("58.16") == 58.16

@@ -21,15 +21,33 @@ class GpuStats:
     total_mib: int = 0
     util_pct: int = 0
     temp_c: int = 0
+    power_w: float | None = None
+    power_limit_w: float | None = None
+    fan_pct: int | None = None
+
+
+def _opt_float(raw: str) -> float | None:
+    s = (raw or "").strip()
+    if not s or "n/a" in s.lower() or "not supported" in s.lower():
+        return None
+    try:
+        return round(float(s), 2)
+    except ValueError:
+        return None
+
+
+def _opt_int(raw: str) -> int | None:
+    v = _opt_float(raw)
+    return int(round(v)) if v is not None else None
 
 
 def query_gpu_stats(timeout: float = 3.0) -> GpuStats:
-    """读取主 GPU 的全局显存、利用率与温度。"""
+    """读取主 GPU 的显存、利用率、温度、功耗、功耗上限与风扇转速。"""
     try:
         out = subprocess.check_output(
             [
                 "nvidia-smi",
-                "--query-gpu=memory.used,memory.free,memory.total,utilization.gpu,temperature.gpu",
+                "--query-gpu=memory.used,memory.free,memory.total,utilization.gpu,temperature.gpu,power.draw,power.limit,fan.speed",
                 "--format=csv,noheader,nounits",
             ],
             text=True,
@@ -40,11 +58,14 @@ def query_gpu_stats(timeout: float = 3.0) -> GpuStats:
         line = out.strip().splitlines()[0]
         parts = [p.strip() for p in line.split(",")]
         return GpuStats(
-            used_mib=int(float(parts[0])),
-            free_mib=int(float(parts[1])),
-            total_mib=int(float(parts[2])),
-            util_pct=int(float(parts[3])),
-            temp_c=int(float(parts[4])),
+            used_mib=int(round(float(parts[0]))),
+            free_mib=int(round(float(parts[1]))),
+            total_mib=int(round(float(parts[2]))),
+            util_pct=int(round(float(parts[3]))),
+            temp_c=int(round(float(parts[4]))),
+            power_w=_opt_float(parts[5]) if len(parts) > 5 else None,
+            power_limit_w=_opt_float(parts[6]) if len(parts) > 6 else None,
+            fan_pct=_opt_int(parts[7]) if len(parts) > 7 else None,
         )
     except Exception:
         return GpuStats()
