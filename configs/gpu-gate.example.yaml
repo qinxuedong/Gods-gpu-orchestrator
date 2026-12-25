@@ -1,0 +1,102 @@
+# Gods GPU Orchestrator — gpu-gate 通用配置模板
+# 复制本文件到 .local/configs/gpu-gate.yaml（或 configs/gpu-gate.local.yaml）后按本机环境填写。
+
+server:
+  host: "0.0.0.0"
+  port: 9000
+  llama_swap_url: "http://127.0.0.1:9001"
+  lm_studio_url: "http://127.0.0.1:1234"
+  # 局域网访问鉴权密钥文件路径（请勿把密钥明文写进仓库）
+  api_key_file: ""
+  # 本机回环免密放行（方便本地浏览器访问看板与代理）
+  allow_localhost_without_key: true
+  db_path: "logs/gpu-gate.sqlite"
+  sse_keepalive_seconds: 15.0
+  upstream_timeout_seconds: 1800.0
+  enable_tray: true
+
+preemption:
+  poll_seconds: 2.0
+  cooldown_seconds: 30.0
+  unload_timeout_seconds: 5.0
+  mode2_vram_threshold_mib: 2500
+  unknown_vram_threshold_mib: 4000
+  discovery_seconds: 60.0
+  # Steam libraryfolders.vdf 路径（按需修改）
+  steam_vdf_paths:
+    - "C:/Program Files (x86)/Steam/steamapps/libraryfolders.vdf"
+  # 手动补充的独立游戏目录（填写具体游戏文件夹，勿填启动器根目录）
+  extra_game_dirs: []
+  # P0 独占保护目录（如本地微调训练目录：挂起 AI 队列，严禁中断训练进程）
+  train_protect_dirs: []
+  # 模式 I：进程启动即触发 P0 硬抢占
+  dcc_mode1_exes:
+    - "cinema 4d.exe"
+    - "maya.exe"
+    - "blender.exe"
+    - "afterfx.exe"
+    - "adobe premiere pro.exe"
+    - "adobe media encoder.exe"
+  # 模式 II：进程存在且单进程显存 > mode2_vram_threshold_mib 才触发
+  dcc_mode2_exes:
+    - "photoshop.exe"
+    - "illustrator.exe"
+  dcc_mode2_substrings: []
+  # 显式排除的系统合成进程、游戏启动器与平台自身进程
+  excluded_exes:
+    - "dwm.exe"
+    - "csrss.exe"
+    - "winlogon.exe"
+    - "explorer.exe"
+    - "system"
+    - "svchost.exe"
+    - "steam.exe"
+    - "steamwebhelper.exe"
+    - "epicgameslauncher.exe"
+    - "eadesktop.exe"
+    - "llama-swap.exe"
+    - "lm studio.exe"
+    - "lms.exe"
+    - "chrome.exe"
+    - "msedge.exe"
+  excluded_cmdline_substrings:
+    - "comfyui\\main.py"
+    - "comfyui/main.py"
+    - "lms_holder.py"
+    - "gpu_gate"
+    - "gpu-gate"
+  managed_cleanup_exes: []
+  managed_cleanup_cmdline_substrings:
+    - "comfyui\\main.py"
+    - "comfyui/main.py"
+    - "lms_holder.py"
+
+priorities:
+  active_preset: "coding"
+  default_priority: 20
+  agents:
+    cursor: 100
+    vscode: 100
+    opencode: 100
+    comfyui: 60
+    n8n: 20
+    lan: 20
+  models: {}
+  presets:
+    coding:
+      label: "编码优先"
+      description: "交互式编码 Agent 优先，创意与后台排队让路"
+      agents:
+        cursor: 100
+        vscode: 100
+        opencode: 100
+        comfyui: 60
+    creative:
+      label: "生图优先"
+      description: "创意生成任务优先于编码 Agent"
+      agents:
+        comfyui: 110
+        cursor: 70
+        vscode: 70
+        opencode: 70
+  api_key_agents: {}

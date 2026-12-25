@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  repo-hygiene:
+    name: Repo Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check forbidden files and private content
+        run: python scripts/check_repo_hygiene.py
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+      - name: Run pytest
+        run: python -m pytest -v
+
+  syntax:
+    name: Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Compile Python sources
+        run: python -m compileall -q src scripts tests
+      - name: Check dashboard inline JS syntax
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("src/gpu_gate/static/index.html").read_text(encoding="utf-8")
+          m = re.search(r"<script>(.*)</script>", html, re.S)
+          assert m, "inline <script> block not found"
+          Path("/tmp/dashboard_check.js").write_text(m.group(1), encoding="utf-8")
+          PY
+          node --check /tmp/dashboard_check.js

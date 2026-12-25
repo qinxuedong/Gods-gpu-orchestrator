@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mostlygeek/llama-swap/refs/heads/main/docs/config-schema.json
+# Gods GPU Orchestrator — llama-swap v286 通用配置模板
+# 复制本文件到 .local/configs/llama-swap.yaml 后按本机显存容量与模型路径填写。
+
+healthCheckTimeout: 300
+logLevel: info
+logTimeFormat: rfc3339
+logToStdout: "proxy,upstream"
+
+store:
+  path: "./logs/llama-swap-activity.sqlite"
+  persistCaptures: false
+
+startPort: 10001
+globalTTL: 0
+unloadTimeout: 15
+maxRequestBodyMB: 256
+
+performance:
+  disabled: false
+  every: 5s
+  disableIdlePause: false
+
+routing:
+  router:
+    use: capacity
+    settings:
+      capacity:
+        pools:
+          # 按本机实际可用显存（总显存减去桌面基线缓冲）设置安全调度池（单位 MiB）
+          gpu0: 20000
+  scheduler:
+    use: fifo
+    settings:
+      fifo:
+        priority:
+          local-llm: 10
+          comfyui_auto: 5
+
+models:
+  "local-llm":
+    name: "Local LLM Example"
+    cmd: "llama-server -m /path/to/model.gguf --host 127.0.0.1 --port ${PORT}"
+    checkEndpoint: /health
+    ttl: 600
+    capacities:
+      gpu0: 14000
+    evict_cost: 50
+
+  "comfyui_auto":
+    name: "ComfyUI Example"
+    unlisted: true
+    cmd: "python /path/to/ComfyUI/main.py --listen 127.0.0.1 --port ${PORT}"
+    checkEndpoint: /
+    ttl: 600
+    capacities:
+      gpu0: 12000
+    evict_cost: 40
