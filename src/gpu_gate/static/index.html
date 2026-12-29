@@ -1776,7 +1776,9 @@ async function refreshState() {
   document.getElementById('scanCount').textContent = `${arb.scanned_game_count ?? 0} 款`;
 
   const pill = document.getElementById('statusPill');
+  const isExtHold = Boolean(arb.external_hold_reason && !arb.manual_paused && !(arb.triggers || []).length);
   if (arb.manual_paused) { pill.className = 'status-pill warn'; pill.innerHTML = '<span class="s-dot"></span><span>人工暂停</span>'; }
+  else if (isExtHold) { pill.className = 'status-pill warn'; pill.innerHTML = `<span class="s-dot"></span><span>协作调度 · ${arb.external_hold_reason}</span>`; }
   else if (arb.preempted) { pill.className = 'status-pill danger'; pill.innerHTML = `<span class="s-dot"></span><span>P0 抢占 · ${reasonLabel}</span>`; }
   else if ((q.running || []).length > 0) { pill.className = 'status-pill busy'; pill.innerHTML = '<span class="s-dot"></span><span>推理调度中</span>'; }
   else { pill.className = 'status-pill'; pill.innerHTML = '<span class="s-dot"></span><span>空闲就绪</span>'; }
@@ -1786,12 +1788,21 @@ async function refreshState() {
     ? rm.map(m => `<span class="model-chip">${m.model} · ${m.state === 'ready' ? '就绪' : m.state}</span>`).join('')
     : `<span style="color:var(--fg-3)">当前无驻留模型</span>`;
 
-  // 队列渲染
+  // 队列渲染（受管外部 ComfyUI 协作让卡时同步展示为只读在途条目）
+  const extList = isExtHold ? (arb.external_comfyui || []) : [];
+  const extRows = extList.map(ext => `<div class="q-row">
+      <div class="q-main">
+        <div class="q-line1"><span class="badge run"><span class="hx-wave gold"><i></i><i></i><i></i></span>运行中</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">comfyui · 外部 :${ext.port}</span></div>
+        <div class="q-line2">${Math.round(ext.vram_mib || 0)} MiB · 协作让卡（渲染完空闲自动释放）</div>
+      </div>
+      <div class="q-ops"><span class="badge" style="font-size:11px">受管</span></div>
+    </div>`).join('');
   const all = [...(q.running || []), ...(q.waiting || [])];
-  document.getElementById('queueCount').textContent = `在途 ${(q.running||[]).length} / 等待 ${(q.waiting||[]).length}`;
-  document.getElementById('queueList').style.display = all.length ? 'flex' : 'none';
-  document.getElementById('queueEmpty').style.display = all.length ? 'none' : 'flex';
-  document.getElementById('queueList').innerHTML = all.map(j => {
+  const runTotal = (q.running || []).length + extList.length;
+  document.getElementById('queueCount').textContent = `在途 ${runTotal} / 等待 ${(q.waiting||[]).length}`;
+  document.getElementById('queueList').style.display = (all.length || extList.length) ? 'flex' : 'none';
+  document.getElementById('queueEmpty').style.display = (all.length || extList.length) ? 'none' : 'flex';
+  document.getElementById('queueList').innerHTML = extRows + all.map(j => {
     let badge = `<span class="badge">${j.status}</span>`;
     if (j.status === 'running') badge = `<span class="badge run"><span class="hx-wave gold"><i></i><i></i><i></i></span>运行中</span>`;
     else if (j.status === 'preempted_waiting') badge = `<span class="badge wait">挂起待恢复</span>`;

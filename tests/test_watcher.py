@@ -233,10 +233,12 @@ def test_external_comfyui_option_b_free_and_busy_hold(tmp_path: Path) -> None:
 
     async def _run() -> None:
         cfg_path = tmp_path / "gpu-gate.yaml"
+        db_path = (tmp_path / "test-gate.sqlite").as_posix()
         cfg_path.write_text(
-            """
+            f"""
 server:
   llama_swap_url: http://127.0.0.1:9001
+  db_path: "{db_path}"
 preemption:
   manage_external_comfyui: true
   unknown_vram_threshold_mib: 4000
@@ -244,7 +246,7 @@ preemption:
   excluded_exes: ["llama-swap.exe"]
   excluded_cmdline_substrings: []
   managed_only_excluded_cmdline_substrings: ["comfyui/main.py"]
-priorities: {}
+priorities: {{}}
 """,
             encoding="utf-8",
         )

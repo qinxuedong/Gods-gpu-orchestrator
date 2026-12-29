@@ -83,6 +83,7 @@ class ArbiterStatus:
             },
             "last_check_ts": self.last_check_ts,
             "external_comfyui": self.external_comfyui,
+            "external_hold_reason": self.external_hold_reason,
         }
 
 
