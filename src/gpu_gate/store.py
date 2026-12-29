@@ -60,9 +60,29 @@ class JobStore:
                 """
             )
             self._conn.commit()
+            self._compact_payloads_locked()
+
+    def _compact_payloads_locked(self) -> None:
+        """清理历史非 ComfyUI 及已终态 ComfyUI 的大 payload，避免多模态 base64 撑爆库文件。"""
+        c1 = self._conn.execute(
+            "UPDATE jobs SET payload_json = '' WHERE kind != 'comfyui_prompt' AND payload_json != ''"
+        ).rowcount
+        c2 = self._conn.execute(
+            "UPDATE jobs SET payload_json = '' "
+            "WHERE kind = 'comfyui_prompt' AND status IN ('completed', 'failed', 'cancelled') AND payload_json != ''"
+        ).rowcount
+        if (c1 or 0) + (c2 or 0) > 0:
+            self._conn.commit()
+            try:
+                self._conn.execute("VACUUM")
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.OperationalError:
+                pass
 
     def upsert_job(self, job: dict[str, Any]) -> None:
         now = time.time()
+        keep_payload = job["kind"] == "comfyui_prompt" and job["status"] not in ("completed", "failed", "cancelled")
+        stored_payload = job.get("payload_json", "") if keep_payload else ""
         with self._lock:
             self._conn.execute(
                 """
@@ -79,6 +99,12 @@ class JobStore:
                     status=excluded.status,
                     preempt_count=excluded.preempt_count,
                     preempt_reason=excluded.preempt_reason,
+                    payload_json=CASE
+                        WHEN excluded.kind = 'comfyui_prompt'
+                             AND excluded.status NOT IN ('completed', 'failed', 'cancelled')
+                        THEN jobs.payload_json
+                        ELSE ''
+                    END,
                     partial_text=excluded.partial_text,
                     upstream_job_id=excluded.upstream_job_id,
                     error=excluded.error,
@@ -97,7 +123,7 @@ class JobStore:
                     job.get("preempt_reason", ""),
                     job.get("request_method", "POST"),
                     job.get("request_path", ""),
-                    job.get("payload_json", ""),
+                    stored_payload,
                     job.get("partial_text", ""),
                     job.get("upstream_job_id", ""),
                     job.get("error", ""),

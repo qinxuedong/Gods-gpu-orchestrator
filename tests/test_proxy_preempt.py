@@ -355,3 +355,90 @@ def test_compat_apps_forward_to_gateway_proxy(tmp_path: Path) -> None:
         await mock_client.aclose()
 
     asyncio.run(_run())
+
+
+def test_stream_preempt_unblocks_and_reports_specific_error(tmp_path: Path) -> None:
+    async def _run() -> None:
+        cfg_path = _write_test_cfg(tmp_path)
+        calls = {"n": 0}
+        gate_open = asyncio.Event()
+
+        class _HangingThenFailStream(httpx.AsyncByteStream):
+            def __init__(self, idx: int):
+                self._idx = idx
+
+            async def __aiter__(self):
+                if self._idx == 1:
+                    # 模拟上游吐出半句后长时间静默阻塞，抢占应立即唤醒退出而非等下一行
+                    yield b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'
+                    await gate_open.wait()
+                else:
+                    raise httpx.RemoteProtocolError("peer closed prematurely")
+
+            async def aclose(self) -> None:
+                pass
+
+        async def handler(req: httpx.Request) -> httpx.Response:
+            if req.url.path == "/running":
+                return httpx.Response(200, json={"running": []})
+            if req.url.path in ("/unload", "/comfyui/interrupt"):
+                return httpx.Response(200, text="OK")
+            if req.url.path == "/v1/chat/completions":
+                calls["n"] += 1
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    stream=_HangingThenFailStream(calls["n"]),
+                )
+            return httpx.Response(404)
+
+        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app = create_app(
+            cfg_path,
+            enable_background_loops=False,
+            http_client=mock_client,
+            process_provider=lambda: [],
+            vram_provider=lambda: {},
+            gpu_stats_provider=lambda: GpuStats(used_mib=3200, free_mib=29000, total_mib=32607),
+        )
+        gate_client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:9000")
+
+        async def _consume() -> str:
+            out = ""
+            async with gate_client.stream(
+                "POST",
+                "/v1/chat/completions",
+                json={"model": "m", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+            ) as resp:
+                async for chunk in resp.aiter_text():
+                    out += chunk
+            return out
+
+        task = asyncio.create_task(_consume())
+        for _ in range(40):
+            if app.state.scheduler.snapshot()["running"]:
+                break
+            await asyncio.sleep(0.02)
+        assert len(app.state.scheduler.snapshot()["running"]) == 1
+
+        # 立即触发抢占：即使上游仍阻塞在 gate_open.wait()，running 必须在 0.5s 内清空
+        await gate_client.post("/api/gate/pause")
+        for _ in range(25):
+            if not app.state.scheduler.snapshot()["running"]:
+                break
+            await asyncio.sleep(0.02)
+        assert app.state.scheduler.snapshot()["running"] == []
+
+        # 恢复后第 2 次遇到 RemoteProtocolError，应记录具体异常类名而非笼统提示
+        await gate_client.post("/api/gate/resume")
+        text = await asyncio.wait_for(task, timeout=3.0)
+        assert "RemoteProtocolError" in text
+        top = app.state.store.list_recent_jobs(5)[0]
+        assert top["status"] == "failed"
+        assert "RemoteProtocolError: peer closed prematurely" in top["error"]
+
+        gate_open.set()
+        await gate_client.aclose()
+        await mock_client.aclose()
+
+    asyncio.run(_run())

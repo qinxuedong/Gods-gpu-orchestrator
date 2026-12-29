@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from typing import Any, AsyncIterator
@@ -305,7 +306,7 @@ class GatewayProxy:
             model=model,
             request_method=request.method,
             request_path=target_path,
-            payload_json=raw_body.decode("utf-8", errors="replace"),
+            payload_json="",
             is_stream=is_stream,
         )
         headers = _filtered_headers(request.headers)
@@ -435,31 +436,63 @@ class GatewayProxy:
                                 yield err_bytes
                                 return
                         else:
-                            async for line in resp.aiter_lines():
-                                if job.cancel_event.is_set():
-                                    await self.scheduler.release(job, status="cancelled")
-                                    return
-                                if job.preempt_event.is_set():
-                                    interrupted_by_preempt = True
-                                    break
-                                # 续写 Anthropic 消息流时跳过重复的 message_start / content_block_start
-                                if skip_anthropic_start and line.startswith("data:"):
-                                    if '"message_start"' in line or '"content_block_start"' in line:
-                                        continue
-                                delta = extract_sse_delta_text(line, kind)
-                                if delta:
-                                    partial_text += delta
-                                    job.partial_text = partial_text
-                                yield (line + "\n").encode("utf-8")
-                except (httpx.HTTPError, asyncio.CancelledError):
+                            line_iter = resp.aiter_lines().__aiter__()
+                            preempt_task = asyncio.create_task(job.preempt_event.wait())
+                            cancel_task = asyncio.create_task(job.cancel_event.wait())
+                            next_task: asyncio.Task[str] | None = None
+                            try:
+                                while True:
+                                    next_task = asyncio.create_task(line_iter.__anext__())
+                                    done, _ = await asyncio.wait(
+                                        {next_task, preempt_task, cancel_task},
+                                        return_when=asyncio.FIRST_COMPLETED,
+                                    )
+                                    if cancel_task in done or job.cancel_event.is_set():
+                                        next_task.cancel()
+                                        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
+                                            await next_task
+                                        await self.scheduler.release(job, status="cancelled")
+                                        return
+                                    if preempt_task in done or job.preempt_event.is_set():
+                                        next_task.cancel()
+                                        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
+                                            await next_task
+                                        interrupted_by_preempt = True
+                                        break
+                                    try:
+                                        line = next_task.result()
+                                    except StopAsyncIteration:
+                                        break
+                                    finally:
+                                        next_task = None
+                                    # 续写 Anthropic 消息流时跳过重复的 message_start / content_block_start
+                                    if skip_anthropic_start and line.startswith("data:"):
+                                        if '"message_start"' in line or '"content_block_start"' in line:
+                                            continue
+                                    delta = extract_sse_delta_text(line, kind)
+                                    if delta:
+                                        partial_text += delta
+                                        job.partial_text = partial_text
+                                    yield (line + "\n").encode("utf-8")
+                            finally:
+                                for wait_t in (next_task, preempt_task, cancel_task):
+                                    if wait_t is not None and not wait_t.done():
+                                        wait_t.cancel()
+                                        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
+                                            await wait_t
+                except (httpx.HTTPError, asyncio.CancelledError) as exc:
                     if job.cancel_event.is_set():
                         await self.scheduler.release(job, status="cancelled")
                         return
                     if job.preempt_event.is_set() or self.scheduler.is_preempted:
                         interrupted_by_preempt = True
+                    elif isinstance(exc, asyncio.CancelledError):
+                        await self.scheduler.release(job, status="cancelled", error="client disconnected")
+                        raise
                     else:
-                        await self.scheduler.release(job, status="failed", error="upstream stream interrupted")
-                        yield _sse_comment("error: upstream stream failed")
+                        detail = f"{type(exc).__name__}: {str(exc)[:220]}"
+                        await self.scheduler.release(job, status="failed", error=detail)
+                        yield _sse_comment(f"error: {detail}")
                         return
 
                 if interrupted_by_preempt:
