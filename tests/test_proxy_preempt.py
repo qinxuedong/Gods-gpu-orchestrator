@@ -10,7 +10,7 @@ import httpx
 import yaml
 
 from gpu_gate.gpu_monitor import GpuStats
-from gpu_gate.main import create_app
+from gpu_gate.main import create_app, create_comfyui_compat_app, create_llm_compat_app
 
 
 def _write_test_cfg(tmp_path: Path) -> Path:
@@ -293,6 +293,65 @@ def test_dynamic_priority_api_and_dashboard(tmp_path: Path) -> None:
         assert st["priorities"]["agents"]["custom-cli"] == 135
 
         await gate_client.aclose()
+        await mock_client.aclose()
+
+    asyncio.run(_run())
+
+
+def test_compat_apps_forward_to_gateway_proxy(tmp_path: Path) -> None:
+    async def _run() -> None:
+        cfg_path = _write_test_cfg(tmp_path)
+        seen_paths: list[str] = []
+
+        async def handler(req: httpx.Request) -> httpx.Response:
+            seen_paths.append(req.url.path)
+            if req.url.path == "/v1/chat/completions":
+                return httpx.Response(200, json={"choices": [{"message": {"content": "compat-ok"}}]})
+            if req.url.path == "/v1/models":
+                return httpx.Response(200, json={"data": [{"id": "Qwen4-35B-A3B"}]})
+            if req.url.path == "/comfyui/prompt":
+                return httpx.Response(200, json={"prompt_id": "compat-p1"})
+            if req.url.path.startswith("/comfyui/history/"):
+                return httpx.Response(200, json={"compat-p1": {"outputs": {}}})
+            return httpx.Response(404)
+
+        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app = create_app(
+            cfg_path,
+            enable_background_loops=False,
+            http_client=mock_client,
+            process_provider=lambda: [],
+            vram_provider=lambda: {},
+            gpu_stats_provider=lambda: GpuStats(used_mib=3200, free_mib=29000, total_mib=32607),
+        )
+        llm_client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_llm_compat_app(app.state.proxy)),
+            base_url="http://127.0.0.1:8088",
+        )
+        comfy_client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_comfyui_compat_app(app.state.proxy)),
+            base_url="http://127.0.0.1:8188",
+        )
+
+        r_models = await llm_client.get("/v1/models")
+        assert r_models.status_code == 200
+        r_chat = await llm_client.post(
+            "/v1/chat/completions",
+            headers={"X-Agent-Id": "cursor"},
+            json={"model": "Qwen4-35B-A3B", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert r_chat.status_code == 200
+        assert r_chat.json()["choices"][0]["message"]["content"] == "compat-ok"
+        assert app.state.store.list_recent_jobs(5)[0]["agent_id"] == "cursor"
+
+        r_comfy = await comfy_client.post("/prompt", json={"prompt": {"1": {"class_type": "KSampler"}}})
+        assert r_comfy.status_code == 200
+        assert r_comfy.json()["prompt_id"] == "compat-p1"
+        assert "/comfyui/prompt" in seen_paths
+        assert "/v1/chat/completions" in seen_paths
+
+        await llm_client.aclose()
+        await comfy_client.aclose()
         await mock_client.aclose()
 
     asyncio.run(_run())
