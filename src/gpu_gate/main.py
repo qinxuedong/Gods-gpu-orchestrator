@@ -139,12 +139,14 @@ def create_app(
     tray_holder: dict[str, TrayController | None] = {"tray": None}
     compat_servers: list[uvicorn.Server] = []
 
-    async def _handle_preempt(reason: str, triggers: list[PreemptTrigger]) -> None:
-        await scheduler.enter_preempt(reason)
+    async def _handle_preempt(reason: str, triggers: list[PreemptTrigger], *, soft: bool = False) -> None:
+        await scheduler.enter_preempt(reason, soft=soft)
         result = await backends.unload_all(force_fallback=True)
+        cat = "comfyui" if soft else "unload"
+        prefix = "协作卸载完成" if soft else "硬抢占卸载完成"
         store.add_event(
-            "unload",
-            f"硬抢占卸载完成 ({result['elapsed_s']}s): {result['vram_before_mib']} -> {result['vram_after_mib']} MiB",
+            cat,
+            f"{prefix} ({result['elapsed_s']}s): {result['vram_before_mib']} -> {result['vram_after_mib']} MiB",
             level="info",
             detail=result,
         )
@@ -219,7 +221,7 @@ def create_app(
         if hold_reason:
             entered, _ = arbiter.set_external_hold(hold_reason)
             if entered:
-                await _handle_preempt(hold_reason, [])
+                await _handle_preempt(hold_reason, [], soft=True)
         else:
             _, exited = arbiter.set_external_hold("")
             if exited:

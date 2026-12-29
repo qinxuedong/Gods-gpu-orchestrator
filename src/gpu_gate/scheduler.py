@@ -242,8 +242,8 @@ class PriorityScheduler:
                     self._jobs.pop(jid, None)
             self._dispatch_locked()
 
-    async def enter_preempt(self, reason: str) -> list[QueueJob]:
-        """进入 P0 抢占状态，标记所有排队任务等待，并返回当前需要中断的在途任务列表。"""
+    async def enter_preempt(self, reason: str, *, soft: bool = False) -> list[QueueJob]:
+        """进入抢占或协作让卡状态，标记排队任务等待，并返回需要中断的在途任务列表。"""
         async with self._lock:
             self._preempted = True
             self._preempt_reason = reason
@@ -258,10 +258,16 @@ class PriorityScheduler:
                 job.preempt_reason = reason
                 job.preempt_event.set()
             self._cond_event.set()
+            cat = "comfyui" if soft else "preempt"
+            msg = (
+                f"{reason}，已协作让卡（影响在途 {len(running)} 个，排队 {len(self._waiting)} 个）"
+                if soft
+                else f"触发 P0 硬抢占: {reason}（影响在途 {len(running)} 个，排队 {len(self._waiting)} 个）"
+            )
             self.store.add_event(
-                "preempt",
-                f"触发 P0 硬抢占: {reason}（影响在途 {len(running)} 个，排队 {len(self._waiting)} 个）",
-                level="warn",
+                cat,
+                msg,
+                level="info" if soft else "warn",
                 detail={"reason": reason, "running_ids": [j.id for j in running]},
             )
             return running
