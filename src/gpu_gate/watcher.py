@@ -47,6 +47,7 @@ class ArbiterStatus:
     last_check_ts: float = 0.0
     external_comfyui: list[dict] = field(default_factory=list)
     external_hold_reason: str = ""
+    deferred_comfyui: list[dict] = field(default_factory=list)
 
     @property
     def primary_reason(self) -> str:
@@ -84,6 +85,7 @@ class ArbiterStatus:
             "last_check_ts": self.last_check_ts,
             "external_comfyui": self.external_comfyui,
             "external_hold_reason": self.external_hold_reason,
+            "deferred_comfyui": self.deferred_comfyui,
         }
 
 
@@ -386,6 +388,11 @@ class PreemptionArbiter:
             if not self._manual_paused and not self._status.triggers and not self._preempted:
                 self._status.preempted = False
             return False, bool(prev)
+
+    def set_deferred_comfyui(self, items: list[dict]) -> None:
+        """更新暂存挂起、等待 LLM 结束后自动重提的外部 ComfyUI 队列摘要。"""
+        with self._lock:
+            self._status.deferred_comfyui = items
 
     def tick(self) -> ArbiterStatus:
         """执行一次完整的 P0 采样与状态机推进。"""

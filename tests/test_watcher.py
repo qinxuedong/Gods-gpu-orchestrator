@@ -241,6 +241,7 @@ server:
   db_path: "{db_path}"
 preemption:
   manage_external_comfyui: true
+  external_comfyui_yield_to_llm: false
   unknown_vram_threshold_mib: 4000
   cooldown_seconds: 30
   excluded_exes: ["llama-swap.exe"]
@@ -256,7 +257,7 @@ priorities: {{}}
         async def handler(req: httpx.Request) -> httpx.Response:
             seen.append(f"{req.method} {req.url.port}{req.url.path}")
             if req.url.port == 8189 and req.url.path == "/queue":
-                return httpx.Response(200, json={"queue_running": [[1]] if comfy_state["busy"] else [], "queue_pending": []})
+                return httpx.Response(200, json={"queue_running": [[1, "p1", {"1": {}}]] if comfy_state["busy"] else [], "queue_pending": []})
             if req.url.port == 8189 and req.url.path == "/free":
                 vram_state["val"] = 500.0
                 return httpx.Response(200, text="OK")
@@ -332,3 +333,109 @@ def test_has_ancestor_exe_rejects_pid_reuse() -> None:
         ProcessSnapshot(pid=12, ppid=11, name="mock.exe", exe="", cmdline="", create_time=102.0),
     ]
     assert has_ancestor_exe(12, {p.pid: p for p in normal}, {"llama-swap.exe"}) is True
+
+
+def test_external_comfyui_defers_and_auto_resubmits_when_llm_wins(tmp_path: Path) -> None:
+    import asyncio
+    import json
+    import httpx
+    from gpu_gate.main import create_app
+
+    procs = [
+        ProcessSnapshot(pid=200, ppid=1, name="python.exe", exe="", cmdline="python /mock/ComfyUI/main.py --port 8189", create_time=10.0),
+    ]
+
+    async def _run() -> None:
+        cfg_path = tmp_path / "gpu-gate.yaml"
+        db_path = (tmp_path / "defer.sqlite").as_posix()
+        cfg_path.write_text(
+            f"""
+server:
+  llama_swap_url: http://127.0.0.1:9001
+  db_path: "{db_path}"
+preemption:
+  manage_external_comfyui: true
+  external_comfyui_yield_to_llm: true
+  unknown_vram_threshold_mib: 4000
+  excluded_exes: ["llama-swap.exe"]
+  excluded_cmdline_substrings: []
+  managed_only_excluded_cmdline_substrings: ["comfyui/main.py"]
+priorities:
+  active_preset: coding
+  default_priority: 20
+  agents:
+    lan: 140
+    comfyui: 60
+  models: {{}}
+  presets: {{}}
+  api_key_agents: {{}}
+""",
+            encoding="utf-8",
+        )
+        comfy_q = {
+            "running": [[1, "p-run", {"1": {"class_type": "KSampler"}}, {"client_id": "cid-1"}, ["8"]]],
+            "pending": [[2, "p-pend", {"2": {"class_type": "SaveImage"}}, {"client_id": "cid-1"}, ["9"]]],
+        }
+        resubmitted: list[dict] = []
+        seen: list[str] = []
+        ls_running = {"items": [{"model": "Qwen4-35B-A3B"}]}
+
+        async def handler(req: httpx.Request) -> httpx.Response:
+            seen.append(f"{req.method} {req.url.port}{req.url.path}")
+            if req.url.port == 8189 and req.url.path == "/queue" and req.method == "GET":
+                return httpx.Response(200, json={"queue_running": comfy_q["running"], "queue_pending": comfy_q["pending"]})
+            if req.url.port == 8189 and req.url.path == "/queue" and req.method == "POST":
+                comfy_q["pending"] = []
+                return httpx.Response(200, text="OK")
+            if req.url.port == 8189 and req.url.path == "/interrupt":
+                comfy_q["running"] = []
+                return httpx.Response(200, text="OK")
+            if req.url.port == 8189 and req.url.path == "/free":
+                return httpx.Response(200, text="OK")
+            if req.url.port == 8189 and req.url.path == "/prompt":
+                resubmitted.append(json.loads(req.content.decode("utf-8")))
+                comfy_q["running"] = [[3, "p-new", {"1": {}}, {"client_id": "cid-1"}, ["8"]]]
+                return httpx.Response(200, json={"prompt_id": "p-new"})
+            if req.url.port == 9001 and req.url.path == "/running":
+                return httpx.Response(200, json={"running": ls_running["items"]})
+            if req.url.port == 9001 and req.url.path == "/unload":
+                ls_running["items"] = []
+                return httpx.Response(200, text="OK")
+            return httpx.Response(404)
+
+        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app = create_app(
+            cfg_path,
+            enable_background_loops=False,
+            http_client=mock_client,
+            process_provider=lambda: procs,
+            vram_provider=lambda: {200: 15000.0},
+            gpu_stats_provider=lambda: GpuStats(used_mib=18000, free_mib=14000, total_mib=32607),
+        )
+
+        # 1. LLM 权重 (140) > comfyui (60) 且有 LLM 任务 -> 暂存 ComfyUI 2 个任务并清队让路
+        job = app.state.scheduler.create_job(kind="llm_chat", agent_id="lan", model="Qwen4-35B-A3B")
+        app.state.scheduler.enqueue(job)
+        st = app.state.arbiter.tick()
+        await app.state.reconcile_external_comfyui(st)
+        assert app.state.arbiter.get_status().preempted is False
+        assert app.state.arbiter.get_status().deferred_comfyui == [{"port": 8189, "count": 2}]
+        assert "POST 8189/queue" in seen
+        assert "POST 8189/interrupt" in seen
+        assert "POST 8189/free" in seen
+
+        # 2. LLM 任务完成 -> 自动卸载 LLM 并按顺序重提暂存的 2 个任务
+        await app.state.scheduler.release(job, status="completed")
+        st2 = app.state.arbiter.tick()
+        await app.state.reconcile_external_comfyui(st2)
+        assert "GET 9001/unload" in seen
+        assert len(resubmitted) == 2
+        assert resubmitted[0]["client_id"] == "cid-1"
+        assert resubmitted[0]["prompt"] == {"1": {"class_type": "KSampler"}}
+        assert resubmitted[1]["prompt"] == {"2": {"class_type": "SaveImage"}}
+        assert app.state.arbiter.get_status().deferred_comfyui == []
+        assert app.state.arbiter.get_status().external_hold_reason == "ComfyUI :8189 渲染中"
+
+        await mock_client.aclose()
+
+    asyncio.run(_run())

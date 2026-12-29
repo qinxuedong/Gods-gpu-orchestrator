@@ -1788,8 +1788,9 @@ async function refreshState() {
     ? rm.map(m => `<span class="model-chip">${m.model} · ${m.state === 'ready' ? '就绪' : m.state}</span>`).join('')
     : `<span style="color:var(--fg-3)">当前无驻留模型</span>`;
 
-  // 队列渲染（受管外部 ComfyUI 协作让卡时同步展示为只读在途条目）
+  // 队列渲染（受管外部 ComfyUI 协作让卡或暂存等待 LLM 时同步展示）
   const extList = isExtHold ? (arb.external_comfyui || []) : [];
+  const defList = arb.deferred_comfyui || [];
   const extRows = extList.map(ext => `<div class="q-row">
       <div class="q-main">
         <div class="q-line1"><span class="badge run"><span class="hx-wave gold"><i></i><i></i><i></i></span>运行中</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">comfyui · 外部 :${ext.port}</span></div>
@@ -1797,12 +1798,21 @@ async function refreshState() {
       </div>
       <div class="q-ops"><span class="badge" style="font-size:11px">受管</span></div>
     </div>`).join('');
+  const defRows = defList.map(d => `<div class="q-row">
+      <div class="q-main">
+        <div class="q-line1"><span class="badge wait">挂起待恢复</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">comfyui · 外部 :${d.port} (${d.count} 个)</span></div>
+        <div class="q-line2">已让路 LLM · 结束后自动原样重提</div>
+      </div>
+      <div class="q-ops"><span class="badge" style="font-size:11px">暂存</span></div>
+    </div>`).join('');
   const all = [...(q.running || []), ...(q.waiting || [])];
   const runTotal = (q.running || []).length + extList.length;
-  document.getElementById('queueCount').textContent = `在途 ${runTotal} / 等待 ${(q.waiting||[]).length}`;
-  document.getElementById('queueList').style.display = (all.length || extList.length) ? 'flex' : 'none';
-  document.getElementById('queueEmpty').style.display = (all.length || extList.length) ? 'none' : 'flex';
-  document.getElementById('queueList').innerHTML = extRows + all.map(j => {
+  const waitTotal = (q.waiting || []).length + defList.length;
+  const hasAny = all.length || extList.length || defList.length;
+  document.getElementById('queueCount').textContent = `在途 ${runTotal} / 等待 ${waitTotal}`;
+  document.getElementById('queueList').style.display = hasAny ? 'flex' : 'none';
+  document.getElementById('queueEmpty').style.display = hasAny ? 'none' : 'flex';
+  document.getElementById('queueList').innerHTML = extRows + defRows + all.map(j => {
     let badge = `<span class="badge">${j.status}</span>`;
     if (j.status === 'running') badge = `<span class="badge run"><span class="hx-wave gold"><i></i><i></i><i></i></span>运行中</span>`;
     else if (j.status === 'preempted_waiting') badge = `<span class="badge wait">挂起待恢复</span>`;

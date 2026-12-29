@@ -375,6 +375,15 @@ class PriorityScheduler:
         """当前是否存在在途或等待中的受管任务。"""
         return bool(self._running or self._waiting)
 
+    def top_llm_demand_priority(self) -> int | None:
+        """返回在途或等待中非 ComfyUI 任务的最高有效权重；无需求返回 None。"""
+        active = [
+            j
+            for j in (*self._running.values(), *self._waiting)
+            if j.kind != "comfyui_prompt" and j.status not in ("paused", "cancelled")
+        ]
+        return max((j.effective_priority for j in active), default=None)
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "preempted": self._preempted,
