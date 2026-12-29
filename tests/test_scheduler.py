@@ -154,6 +154,13 @@ def test_preset_groups_dedup_cross_move_and_rename(tmp_path: Path) -> None:
     # 高亮列 creative 中的 n8n 必须严格高于非高亮列 coding 中的 comfyui 与 antigravity
     assert updated["agents"]["n8n"] > updated["agents"]["comfyui"] > updated["agents"]["antigravity"]
 
+    # 未分配进预设列的已有客户端（位于右侧「本机程序库」）应被保留并回落为默认权重
+    cfg.update_priorities(agents={"voxcpm2": 99}, persist=True)
+    kept = cfg.set_preset_groups({"coding": ["comfyui"], "creative": ["n8n"]}, active_preset="coding", persist=True)
+    assert kept["agents"]["voxcpm2"] == 20
+    assert "voxcpm2" not in kept["presets"]["coding"]["agents"]
+    assert "voxcpm2" not in kept["presets"]["creative"]["agents"]
+
     # 双击重命名持久化
     cfg.rename_preset("creative", "视觉生成", persist=True)
     assert GateConfig(cfg.path).priorities["presets"]["creative"]["label"] == "视觉生成"

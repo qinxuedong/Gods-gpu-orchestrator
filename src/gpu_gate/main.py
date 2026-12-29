@@ -405,13 +405,25 @@ def create_app(
     # =========================================================================
     @app.get("/api/gate/state")
     async def gate_state() -> dict[str, Any]:
+        from .proxy import _UA_AGENT_KEYWORDS
+
         running_models = await backends.get_running_models()
+        arb_dict = arbiter.get_status().to_dict()
+        recent_jobs = store.list_recent_jobs(30)
+        discovered: set[str] = {aid for _, aid in _UA_AGENT_KEYWORDS}
+        if arb_dict.get("external_comfyui"):
+            discovered.add("comfyui")
+        for j in recent_jobs:
+            aid = str(j.get("agent_id") or "").strip().lower()
+            if aid and aid != "default":
+                discovered.add(aid)
         return {
-            "arbiter": arbiter.get_status().to_dict(),
+            "arbiter": arb_dict,
             "queue": scheduler.snapshot(),
             "running_models": running_models,
             "priorities": config.priorities,
-            "recent_jobs": store.list_recent_jobs(30),
+            "discovered_agents": sorted(discovered),
+            "recent_jobs": recent_jobs,
             "events": store.list_events(30),
         }
 
