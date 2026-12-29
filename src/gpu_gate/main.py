@@ -53,6 +53,59 @@ def create_comfyui_compat_app(proxy: GatewayProxy) -> FastAPI:
     return compat
 
 
+def create_llm_compat_app(proxy: GatewayProxy, dashboard_port: int = 9000) -> FastAPI:
+    """创建 OpenAI/Anthropic 兼容端口转发子应用（如 0.0.0.0:8088 -> 同一优先队列网关）。"""
+    from fastapi.responses import RedirectResponse
+
+    compat = FastAPI(title="Gods GPU Orchestrator (LLM compat)", version="0.2.0")
+
+    @compat.get("/", include_in_schema=False)
+    async def compat_root() -> Response:
+        return RedirectResponse(url=f"http://127.0.0.1:{dashboard_port}/")
+
+    @compat.get("/health")
+    async def compat_health() -> dict[str, Any]:
+        return {"status": "ok", "service": "gpu-gate-llm-compat"}
+
+    @compat.get("/running")
+    async def compat_running(request: Request) -> Response:
+        return await proxy.passthrough(request, "/running")
+
+    @compat.get("/v1/models")
+    async def compat_models(request: Request) -> Response:
+        return await proxy.passthrough(request, "/v1/models")
+
+    @compat.get("/models")
+    async def compat_models_bare(request: Request) -> Response:
+        return await proxy.passthrough(request, "/v1/models")
+
+    @compat.post("/v1/chat/completions")
+    async def compat_chat(request: Request) -> Response:
+        return await proxy.handle_queued_request(request, "/v1/chat/completions", "llm_chat")
+
+    @compat.post("/v1/completions")
+    async def compat_completions(request: Request) -> Response:
+        return await proxy.handle_queued_request(request, "/v1/completions", "llm_completions")
+
+    @compat.post("/v1/messages")
+    async def compat_messages(request: Request) -> Response:
+        return await proxy.handle_queued_request(request, "/v1/messages", "llm_messages")
+
+    @compat.post("/v1/responses")
+    async def compat_responses(request: Request) -> Response:
+        return await proxy.handle_queued_request(request, "/v1/responses", "llm_responses")
+
+    @compat.post("/v1/embeddings")
+    async def compat_embeddings(request: Request) -> Response:
+        return await proxy.handle_queued_request(request, "/v1/embeddings", "llm_embeddings")
+
+    @compat.post("/v1/audio/speech")
+    async def compat_audio_speech(request: Request) -> Response:
+        return await proxy.handle_queued_request(request, "/v1/audio/speech", "audio_speech")
+
+    return compat
+
+
 def _can_bind(host: str, port: int) -> bool:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -83,7 +136,7 @@ def create_app(
     loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
     bg_tasks: list[asyncio.Task[Any]] = []
     tray_holder: dict[str, TrayController | None] = {"tray": None}
-    compat_holder: dict[str, uvicorn.Server | None] = {"server": None}
+    compat_servers: list[uvicorn.Server] = []
 
     async def _handle_preempt(reason: str, triggers: list[PreemptTrigger]) -> None:
         await scheduler.enter_preempt(reason)
@@ -167,24 +220,32 @@ def create_app(
 
             compat_port = int(config.server.get("comfyui_compat_port") or 0)
             compat_host = str(config.server.get("comfyui_compat_host", "127.0.0.1"))
-            if compat_port > 0:
-                if _can_bind(compat_host, compat_port):
-                    compat_app = create_comfyui_compat_app(proxy)
-                    compat_cfg = uvicorn.Config(compat_app, host=compat_host, port=compat_port, log_level="warning")
-                    compat_srv = uvicorn.Server(compat_cfg)
-                    compat_srv.install_signal_handlers = lambda: None  # type: ignore[method-assign]
-                    compat_holder["server"] = compat_srv
-                    bg_tasks.append(asyncio.create_task(compat_srv.serve()))
-                    store.add_event("compat", f"已启用 ComfyUI 兼容入口 {compat_host}:{compat_port} -> /comfyui/")
+            dash_port = int(config.server.get("port", 9000))
+            llm_compat_port = int(config.server.get("llm_compat_port") or 0)
+            llm_compat_host = str(config.server.get("llm_compat_host", "0.0.0.0"))
+            compat_specs = [
+                ("ComfyUI", compat_host, compat_port, "/comfyui/", lambda: create_comfyui_compat_app(proxy)),
+                ("LLM", llm_compat_host, llm_compat_port, "/v1/*", lambda: create_llm_compat_app(proxy, dashboard_port=dash_port)),
+            ]
+            for label, host_i, port_i, target_desc, app_factory in compat_specs:
+                if port_i <= 0:
+                    continue
+                if _can_bind(host_i, port_i):
+                    c_cfg = uvicorn.Config(app_factory(), host=host_i, port=port_i, log_level="warning")
+                    c_srv = uvicorn.Server(c_cfg)
+                    c_srv.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+                    compat_servers.append(c_srv)
+                    bg_tasks.append(asyncio.create_task(c_srv.serve()))
+                    store.add_event("compat", f"已启用 {label} 兼容入口 {host_i}:{port_i} -> {target_desc}")
                 else:
                     store.add_event(
                         "compat",
-                        f"ComfyUI 兼容端口 {compat_host}:{compat_port} 已被占用，跳过启动（主网关不受影响）",
+                        f"{label} 兼容端口 {host_i}:{port_i} 已被占用，跳过启动（主网关不受影响）",
                         level="warn",
                     )
         yield
-        if compat_holder["server"] is not None:
-            compat_holder["server"].should_exit = True
+        for c_srv in compat_servers:
+            c_srv.should_exit = True
         for t in bg_tasks:
             t.cancel()
         for t in bg_tasks:
