@@ -70,26 +70,36 @@ class BackendController:
             return False
 
     def _force_kill_leftover_managed(self) -> list[int]:
-        """仅定向清理明确列入 managed_cleanup_* 的遗留受管引擎进程，绝不碰训练/游戏/DCC。"""
+        """仅定向清理明确列入 managed_cleanup_* 且确认由 llama-swap 托管的遗留进程，绝不碰外部 ComfyUI/训练/游戏/DCC。"""
+        from .watcher import has_ancestor_exe
+
         cfg_pre = self.config.preemption
         exes = {x.lower() for x in (cfg_pre.get("managed_cleanup_exes") or [])}
-        cmds = [x.lower() for x in (cfg_pre.get("managed_cleanup_cmdline_substrings") or [])]
+        cmds = [x.lower().replace("/", "\\") for x in (cfg_pre.get("managed_cleanup_cmdline_substrings") or []) if x]
+        managed_parents = {
+            x.lower() for x in (cfg_pre.get("managed_parent_exes") or ["llama-swap.exe", "llama-swap"])
+        }
+        procs = list_processes()
+        procs_by_pid = {p.pid: p for p in procs}
         killed: list[int] = []
-        for p in list_processes():
+        for p in procs:
             name_l = p.name.lower()
-            cmd_l = p.cmdline.lower()
-            if name_l in exes or (name_l.startswith("python") and any(s in cmd_l for s in cmds)):
-                try:
-                    subprocess.run(
-                        ["taskkill.exe", "/PID", str(p.pid), "/T", "/F"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=3.0,
-                        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-                    )
-                    killed.append(p.pid)
-                except Exception:
-                    continue
+            cmd_l = p.cmdline.lower().replace("/", "\\")
+            if not (name_l in exes or (name_l.startswith("python") and any(s in cmd_l for s in cmds))):
+                continue
+            if not has_ancestor_exe(p.pid, procs_by_pid, managed_parents):
+                continue
+            try:
+                subprocess.run(
+                    ["taskkill.exe", "/PID", str(p.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3.0,
+                    creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+                )
+                killed.append(p.pid)
+            except Exception:
+                continue
         return killed
 
     async def unload_all(self, *, force_fallback: bool = True) -> dict[str, Any]:

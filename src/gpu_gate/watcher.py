@@ -119,6 +119,7 @@ def detect_triggers(
     dcc2_sub = [x.lower() for x in (cfg_pre.get("dcc_mode2_substrings") or [])]
     excluded_exes = {x.lower() for x in (cfg_pre.get("excluded_exes") or [])}
     managed_only_exes = {x.lower() for x in (cfg_pre.get("managed_only_excluded_exes") or [])}
+    managed_only_cmd = [_norm_path(x) for x in (cfg_pre.get("managed_only_excluded_cmdline_substrings") or []) if x]
     managed_parents = {
         x.lower() for x in (cfg_pre.get("managed_parent_exes") or ["llama-swap.exe", "llama-swap"])
     }
@@ -158,9 +159,9 @@ def detect_triggers(
                 break
 
         # 排除平台自身、系统合成与启动器进程；
-        # 若进程列入 managed_only_excluded_exes，则仅在确认由 llama-swap 托管拉起时才放行。
+        # 若进程命中 managed_only_excluded_*，则仅在确认由 llama-swap 托管拉起时才放行。
         is_unmanaged_engine = False
-        if name_l in managed_only_exes:
+        if name_l in managed_only_exes or any(sub in cmd_l for sub in managed_only_cmd):
             if has_ancestor_exe(p.pid, procs_by_pid, managed_parents):
                 continue
             is_unmanaged_engine = True
