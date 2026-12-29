@@ -51,6 +51,8 @@ class ArbiterStatus:
             return "manual_pause"
         if self.triggers:
             t = self.triggers[0]
+            if t.kind == "unknown_gpu" and t.label.startswith("外部 "):
+                return t.label
             return f"{t.kind}:{t.label}"
         if self.cooldown_remaining_s > 0:
             return f"cooldown:{int(self.cooldown_remaining_s)}s"
@@ -80,6 +82,19 @@ class ArbiterStatus:
 
 def _norm_path(p: str) -> str:
     return (p or "").replace("/", "\\").lower()
+
+
+def _friendly_process_label(p: ProcessSnapshot, cmd_l: str, is_unmanaged_engine: bool) -> str:
+    """将未托管或命令行可识别的外部进程映射为直观名称，避免只显示 python.exe。"""
+    if "comfyui\\main.py" in cmd_l:
+        return "外部 ComfyUI"
+    if "voxcpm2" in cmd_l:
+        return "外部 VoxCPM2"
+    if "gpt-sovits" in cmd_l or "api_v2.py" in cmd_l:
+        return "外部 GPT-SoVITS"
+    if is_unmanaged_engine:
+        return f"外部 {p.name}" if p.name else f"外部 pid-{p.pid}"
+    return p.name or f"pid-{p.pid}"
 
 
 def has_ancestor_exe(
@@ -226,7 +241,7 @@ def detect_triggers(
             _push(
                 PreemptTrigger(
                     kind="unknown_gpu",
-                    label=p.name or f"pid-{p.pid}",
+                    label=_friendly_process_label(p, cmd_l, is_unmanaged_engine),
                     pid=p.pid,
                     vram_mib=vram,
                     detail=detail_msg,

@@ -1550,13 +1550,23 @@ function renderGpuBlock(p) {
   let name = (primary && primary.name) || (accPrimary && accPrimary.model) || '主 GPU';
   const shortName = name.replace(/NVIDIA GeForce\s+/i, '').replace(/AMD Radeon\s+/i, '');
   const m = (primary && primary.metrics) || {};
-  const util = (m['gpu.util'] && m['gpu.util'].last !== null && m['gpu.util'].last !== undefined) ? m['gpu.util'].last : (fb ? fb.util_pct : null);
-  const usedGiB = (m['gpu.mem.used'] && m['gpu.mem.used'].last) ? m['gpu.mem.used'].last / 1024**3 : (fb ? (fb.used_mib || 0) / 1024 : 0);
-  const totalGiB = (m['gpu.mem.total'] && m['gpu.mem.total'].last) ? m['gpu.mem.total'].last / 1024**3 : (fb ? (fb.total_mib || 0) / 1024 : 0);
-  const powerW = (m['gpu.power'] && m['gpu.power'].last !== null && m['gpu.power'].last !== undefined) ? m['gpu.power'].last : (fb ? fb.power_w : null);
-  const powerLimitW = (m['gpu.power.limit'] && m['gpu.power.limit'].last) ? m['gpu.power.limit'].last : (fb && fb.power_limit_w ? fb.power_limit_w : (accPrimary && accPrimary.power_limit_watts ? accPrimary.power_limit_watts : 0));
-  const tempC = (m['gpu.temp'] && m['gpu.temp'].last !== null && m['gpu.temp'].last !== undefined) ? m['gpu.temp'].last : (fb ? fb.temp_c : null);
-  const fanPct = (m['gpu.fan'] && m['gpu.fan'].last !== null && m['gpu.fan'].last !== undefined) ? m['gpu.fan'].last : (fb ? fb.fan_pct : null);
+  const memT = (m['gpu.mem.used'] && m['gpu.mem.used'].t) || [];
+  const utilT = (m['gpu.util'] && m['gpu.util'].t) || [];
+  const sampleTs = memT.length ? memT[memT.length - 1] : (utilT.length ? utilT[utilT.length - 1] : 0);
+  const refNow = (p && p.now) ? p.now : Date.now();
+  // llama-swap 空闲时会停采 GPU 指标并保留历史末值；超过 10 秒未更新即切换至实时 nvidia-smi 兜底
+  const gpuStale = Boolean(fb && fb.total_mib > 0 && (!sampleTs || (refNow - sampleTs) > 10000));
+  const pickGpu = (k, fbVal) => (!gpuStale && m[k] && m[k].last !== null && m[k].last !== undefined) ? m[k].last : (fb ? fbVal : null);
+  const util = pickGpu('gpu.util', fb ? fb.util_pct : null);
+  const usedRaw = pickGpu('gpu.mem.used', null);
+  const usedGiB = (usedRaw !== null && usedRaw > 0) ? usedRaw / 1024**3 : (fb ? (fb.used_mib || 0) / 1024 : 0);
+  const totalRaw = pickGpu('gpu.mem.total', null);
+  const totalGiB = (totalRaw !== null && totalRaw > 0) ? totalRaw / 1024**3 : (fb ? (fb.total_mib || 0) / 1024 : 0);
+  const powerW = pickGpu('gpu.power', fb ? fb.power_w : null);
+  const powerLimitRaw = pickGpu('gpu.power.limit', null);
+  const powerLimitW = (powerLimitRaw !== null && powerLimitRaw > 0) ? powerLimitRaw : (fb && fb.power_limit_w ? fb.power_limit_w : (accPrimary && accPrimary.power_limit_watts ? accPrimary.power_limit_watts : 0));
+  const tempC = pickGpu('gpu.temp', fb ? fb.temp_c : null);
+  const fanPct = pickGpu('gpu.fan', fb ? fb.fan_pct : null);
 
   if (util === null && totalGiB <= 0) {
     document.getElementById('gpuSummaryText').textContent = '等待采样…';
@@ -1759,13 +1769,15 @@ async function refreshState() {
     pushHist(GPU_FB_HIST.temp, lastFallbackGpu.temp_c);
   }
 
+  const fmtReason = (r) => String(r || '').replace(/^unknown_gpu:/, '').replace(/^manual_pause$/, '人工暂停').replace(/^cooldown:/, '冷却 ');
+  const reasonLabel = fmtReason(arb.primary_reason);
   document.getElementById('cooldownText').textContent = `${arb.cooldown_remaining_s ?? 0}s`;
-  document.getElementById('triggerText').textContent = arb.primary_reason || '无';
+  document.getElementById('triggerText').textContent = reasonLabel || '无';
   document.getElementById('scanCount').textContent = `${arb.scanned_game_count ?? 0} 款`;
 
   const pill = document.getElementById('statusPill');
   if (arb.manual_paused) { pill.className = 'status-pill warn'; pill.innerHTML = '<span class="s-dot"></span><span>人工暂停</span>'; }
-  else if (arb.preempted) { pill.className = 'status-pill danger'; pill.innerHTML = `<span class="s-dot"></span><span>P0 抢占 · ${arb.primary_reason}</span>`; }
+  else if (arb.preempted) { pill.className = 'status-pill danger'; pill.innerHTML = `<span class="s-dot"></span><span>P0 抢占 · ${reasonLabel}</span>`; }
   else if ((q.running || []).length > 0) { pill.className = 'status-pill busy'; pill.innerHTML = '<span class="s-dot"></span><span>推理调度中</span>'; }
   else { pill.className = 'status-pill'; pill.innerHTML = '<span class="s-dot"></span><span>空闲就绪</span>'; }
 
@@ -1809,7 +1821,10 @@ async function refreshState() {
   // P0 触发源与仲裁事件流
   const trigs = arb.triggers || [];
   document.getElementById('triggersBox').innerHTML = trigs.length
-    ? trigs.map(t => `<span class="badge err">${t.kind}: ${t.label} (${t.vram_mib} MiB)</span>`).join('')
+    ? trigs.map(t => {
+        const lbl = (t.kind === 'unknown_gpu' && String(t.label || '').startsWith('外部 ')) ? t.label : `${t.kind}: ${t.label}`;
+        return `<span class="badge err">${lbl} (${t.vram_mib} MiB)</span>`;
+      }).join('')
     : '<span style="color:var(--fg-3)">当前无 P0 抢占进程 · 自动守护中</span>';
 
   document.getElementById('eventsBox').innerHTML = (data.events || []).slice(0, 18).map(e =>
