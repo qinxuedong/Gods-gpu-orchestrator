@@ -8,6 +8,7 @@ import os
 import signal
 import socket
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -173,11 +174,62 @@ def create_app(
         arb_kwargs["gpu_stats_provider"] = gpu_stats_provider
 
     arbiter = PreemptionArbiter(config, **arb_kwargs)
+    last_ext_free_ts: dict[int, float] = {}
+
+    async def _reconcile_external_comfyui(status: Any) -> None:
+        """选项 B 外部 ComfyUI 协作：渲染中让卡不中断；空队列且 LLM 需要显存时自动 /free 释放缓存。"""
+        if not config.preemption.get("manage_external_comfyui", False):
+            return
+        if status.manual_paused or status.triggers:
+            return
+        ext_list = status.external_comfyui or []
+        if not ext_list:
+            _, exited = arbiter.set_external_hold("")
+            if exited:
+                await _handle_recover()
+            return
+
+        vram_thresh = float(config.preemption.get("unknown_vram_threshold_mib", 4000))
+        hold_reason = ""
+        has_demand = scheduler.has_demand()
+        now_m = time.monotonic()
+
+        for ext in ext_list:
+            port = int(ext["port"])
+            vram_mib = float(ext.get("vram_mib") or 0.0)
+            ok, run_n, pend_n = await backends.get_external_comfyui_queue(port)
+            # 若 /queue 暂不可达且显存高于阈值，保守按渲染中处理避免强抢崩卡
+            is_busy = (run_n > 0 or pend_n > 0) if ok else (vram_mib > vram_thresh)
+            if is_busy:
+                hold_reason = f"ComfyUI :{port} 渲染中"
+                break
+            if vram_mib > 1000.0 and has_demand:
+                if (now_m - last_ext_free_ts.get(port, -999.0)) >= 5.0:
+                    last_ext_free_ts[port] = now_m
+                    if await backends.free_external_comfyui(port):
+                        store.add_event(
+                            "comfyui",
+                            f"外部 ComfyUI (:{port}) 空队列缓存 {vram_mib:.0f} MiB，已无损调用 /free 释放给 LLM",
+                            level="info",
+                        )
+                if vram_mib > vram_thresh:
+                    hold_reason = f"ComfyUI :{port} 释放显存中"
+                    break
+
+        if hold_reason:
+            entered, _ = arbiter.set_external_hold(hold_reason)
+            if entered:
+                await _handle_preempt(hold_reason, [])
+        else:
+            _, exited = arbiter.set_external_hold("")
+            if exited:
+                await _handle_recover()
 
     async def _poll_loop() -> None:
         while True:
             try:
                 status = await asyncio.to_thread(arbiter.tick)
+                await _reconcile_external_comfyui(status)
                 tray = tray_holder["tray"]
                 if tray is not None:
                     snap = scheduler.snapshot()
@@ -263,6 +315,7 @@ def create_app(
     app.state.scheduler = scheduler
     app.state.backends = backends
     app.state.arbiter = arbiter
+    app.state.reconcile_external_comfyui = _reconcile_external_comfyui
     app.state.proxy = proxy
     app.state.telemetry = telemetry
 
@@ -324,7 +377,8 @@ def create_app(
     @app.post("/api/gate/resume")
     async def gate_resume() -> dict[str, Any]:
         arbiter.set_manual_paused(False, emit_callback=False)
-        if not arbiter.get_status().triggers:
+        st = arbiter.get_status()
+        if not st.triggers and not st.external_hold_reason:
             await _handle_recover()
         return {"ok": True, "arbiter": arbiter.get_status().to_dict()}
 
@@ -368,6 +422,7 @@ def create_app(
         except KeyError as exc:
             return JSONResponse(status_code=404, content={"error": str(exc)})
         await scheduler.reapply_rules()
+        await _reconcile_external_comfyui(arbiter.get_status())
         store.add_event("manual", f"已切换场景预设: {preset_name}")
         return JSONResponse({"ok": True, "priorities": updated})
 
@@ -400,6 +455,7 @@ def create_app(
         except KeyError as exc:
             return JSONResponse(status_code=404, content={"error": str(exc)})
         await scheduler.reapply_rules()
+        await _reconcile_external_comfyui(arbiter.get_status())
         store.add_event("manual", f"已更新三列分组与排序（生效列 {updated.get('active_preset')}）")
         return JSONResponse({"ok": True, "priorities": updated})
 

@@ -365,6 +365,10 @@ class PriorityScheduler:
                 self.store.upsert_job(job.to_record())
             self._sort_waiting()
 
+    def has_demand(self) -> bool:
+        """当前是否存在在途或等待中的受管任务。"""
+        return bool(self._running or self._waiting)
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "preempted": self._preempted,

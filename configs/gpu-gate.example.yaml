@@ -78,6 +78,9 @@ preemption:
   managed_only_excluded_cmdline_substrings:
     - "comfyui\\main.py"
     - "comfyui/main.py"
+  # 启用后，外部手动启动的 ComfyUI（如 --port 8189）将通过原生 /queue 与 /free 协同管理：
+  # 渲染中自动让卡（不调 /interrupt），空队列且 LLM 需要显存时自动 /free 释放缓存（不关进程）。
+  manage_external_comfyui: true
   managed_cleanup_exes: []
   managed_cleanup_cmdline_substrings:
     - "comfyui\\main.py"
