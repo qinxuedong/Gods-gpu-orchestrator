@@ -210,3 +210,92 @@ priorities: {}
     killed = ctrl._force_kill_leftover_managed()
     assert killed == [101]
     assert len(killed_cmds) == 1 and "101" in killed_cmds[0]
+
+
+def test_external_comfyui_option_b_free_and_busy_hold(tmp_path: Path) -> None:
+    import asyncio
+    import httpx
+    from gpu_gate.main import create_app
+    from gpu_gate.watcher import find_external_comfyui_procs, parse_comfyui_port
+
+    assert parse_comfyui_port("python ComfyUI/main.py --port 8189") == 8189
+    assert parse_comfyui_port("python ComfyUI\\main.py --port=8190") == 8190
+    assert parse_comfyui_port("python ComfyUI/main.py") == 8188
+
+    procs = [
+        ProcessSnapshot(pid=100, ppid=1, name="llama-swap.exe", exe="", cmdline=""),
+        ProcessSnapshot(pid=101, ppid=100, name="python.exe", exe="", cmdline="python /mock/ComfyUI/main.py --port 10004"),
+        ProcessSnapshot(pid=200, ppid=1, name="python.exe", exe="", cmdline="python /mock/ComfyUI/main.py --port 8189"),
+    ]
+    vram_state = {"val": 7250.0}
+    ext = find_external_comfyui_procs(procs, {101: 12000.0, 200: 7250.0}, {"llama-swap.exe"})
+    assert ext == [{"port": 8189, "pid": 200, "vram_mib": 7250.0}]
+
+    async def _run() -> None:
+        cfg_path = tmp_path / "gpu-gate.yaml"
+        cfg_path.write_text(
+            """
+server:
+  llama_swap_url: http://127.0.0.1:9001
+preemption:
+  manage_external_comfyui: true
+  unknown_vram_threshold_mib: 4000
+  cooldown_seconds: 30
+  excluded_exes: ["llama-swap.exe"]
+  excluded_cmdline_substrings: []
+  managed_only_excluded_cmdline_substrings: ["comfyui/main.py"]
+priorities: {}
+""",
+            encoding="utf-8",
+        )
+        comfy_state = {"busy": True}
+        seen: list[str] = []
+
+        async def handler(req: httpx.Request) -> httpx.Response:
+            seen.append(f"{req.method} {req.url.port}{req.url.path}")
+            if req.url.port == 8189 and req.url.path == "/queue":
+                return httpx.Response(200, json={"queue_running": [[1]] if comfy_state["busy"] else [], "queue_pending": []})
+            if req.url.port == 8189 and req.url.path == "/free":
+                vram_state["val"] = 500.0
+                return httpx.Response(200, text="OK")
+            if req.url.port == 9001 and req.url.path == "/running":
+                return httpx.Response(200, json={"running": []})
+            if req.url.port == 9001 and req.url.path == "/unload":
+                return httpx.Response(200, text="OK")
+            return httpx.Response(404)
+
+        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        app = create_app(
+            cfg_path,
+            enable_background_loops=False,
+            http_client=mock_client,
+            process_provider=lambda: procs,
+            vram_provider=lambda: {101: 12000.0, 200: vram_state["val"]},
+            gpu_stats_provider=lambda: GpuStats(used_mib=9000, free_mib=23000, total_mib=32607),
+        )
+
+        # 1. 外部 ComfyUI 正在渲染 -> 进入协作让卡（绝不调 /interrupt，也不报 unknown_gpu）
+        st = app.state.arbiter.tick()
+        assert st.triggers == []
+        await app.state.reconcile_external_comfyui(st)
+        assert app.state.arbiter.get_status().preempted is True
+        assert app.state.arbiter.get_status().primary_reason == "ComfyUI :8189 渲染中"
+        assert "POST 8189/interrupt" not in seen
+        assert "GET 9001/unload" in seen
+
+        # 2. 渲染结束变空队列但仍缓存 7250 MiB，且有排队 LLM -> 自动调 /free 并释放让卡
+        comfy_state["busy"] = False
+        job = app.state.scheduler.create_job(kind="llm_chat", agent_id="lan", model="m")
+        app.state.scheduler.enqueue(job)
+        st2 = app.state.arbiter.tick()
+        await app.state.reconcile_external_comfyui(st2)
+        assert "POST 8189/free" in seen
+        assert "POST 8189/interrupt" not in seen
+        # 下一拍显存已降到 500 MiB -> 立即恢复调度
+        st3 = app.state.arbiter.tick()
+        await app.state.reconcile_external_comfyui(st3)
+        assert app.state.arbiter.get_status().preempted is False
+
+        await mock_client.aclose()
+
+    asyncio.run(_run())

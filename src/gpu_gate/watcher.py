@@ -1,6 +1,7 @@
 """P0 硬抢占仲裁器（LoRA 训练独占保护 / 游戏自动扫描 / 专业 DCC 双模式 / 未知大显存兜底）。"""
 from __future__ import annotations
 
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -44,6 +45,8 @@ class ArbiterStatus:
     scanned_game_count: int = 0
     gpu: GpuStats = field(default_factory=GpuStats)
     last_check_ts: float = 0.0
+    external_comfyui: list[dict] = field(default_factory=list)
+    external_hold_reason: str = ""
 
     @property
     def primary_reason(self) -> str:
@@ -54,6 +57,8 @@ class ArbiterStatus:
             if t.kind == "unknown_gpu" and t.label.startswith("外部 "):
                 return t.label
             return f"{t.kind}:{t.label}"
+        if self.external_hold_reason:
+            return self.external_hold_reason
         if self.cooldown_remaining_s > 0:
             return f"cooldown:{int(self.cooldown_remaining_s)}s"
         return ""
@@ -77,7 +82,46 @@ class ArbiterStatus:
                 "fan_pct": self.gpu.fan_pct,
             },
             "last_check_ts": self.last_check_ts,
+            "external_comfyui": self.external_comfyui,
         }
+
+
+_COMFY_PORT_RE = re.compile(r"--port(?:=|\s+)(\d+)")
+
+
+def parse_comfyui_port(cmdline: str) -> int:
+    """从 ComfyUI 命令行解析监听端口，未显式指定时回退默认 8188。"""
+    m = _COMFY_PORT_RE.search(cmdline or "")
+    return int(m.group(1)) if m else 8188
+
+
+def find_external_comfyui_procs(
+    procs: list[ProcessSnapshot],
+    pid_vram_mib: dict[int, float],
+    managed_parents: set[str],
+) -> list[dict]:
+    """查找非 llama-swap 托管的外部 ComfyUI 实例，供原生 /queue 与 /free 协同调度。"""
+    procs_by_pid = {p.pid: p for p in procs}
+    found: list[dict] = []
+    seen_ports: set[int] = set()
+    for p in procs:
+        cmd_l = _norm_path(p.cmdline)
+        if "comfyui\\main.py" not in cmd_l:
+            continue
+        if has_ancestor_exe(p.pid, procs_by_pid, managed_parents):
+            continue
+        port = parse_comfyui_port(p.cmdline)
+        if port in seen_ports:
+            continue
+        seen_ports.add(port)
+        found.append(
+            {
+                "port": port,
+                "pid": p.pid,
+                "vram_mib": round(float(pid_vram_mib.get(p.pid, 0.0)), 1),
+            }
+        )
+    return found
 
 
 def _norm_path(p: str) -> str:
@@ -282,6 +326,7 @@ class PreemptionArbiter:
         self._last_trigger_ts: float | None = None
         self._last_discovery_ts = 0.0
         self._game_dirs: list[str] = []
+        self._external_hold_reason = ""
         self._status = ArbiterStatus()
 
     def refresh_game_dirs(self, force: bool = False) -> list[str]:
@@ -311,7 +356,7 @@ class PreemptionArbiter:
                 self._status.cooldown_remaining_s = 0.0
             else:
                 self._status.manual_paused = False
-                if not self._status.triggers and self._preempted:
+                if not self._status.triggers and not self._external_hold_reason and self._preempted:
                     self._preempted = False
                     self._last_trigger_ts = None
                     self._status.preempted = False
@@ -325,6 +370,19 @@ class PreemptionArbiter:
                 self._on_recover()
         return snap
 
+    def set_external_hold(self, reason: str) -> tuple[bool, bool]:
+        """更新受管外部 ComfyUI 的协作让卡状态，返回 (entered, exited)。"""
+        with self._lock:
+            prev = self._external_hold_reason
+            self._external_hold_reason = reason
+            self._status.external_hold_reason = reason
+            if reason:
+                self._status.preempted = True
+                return (not bool(prev)), False
+            if not self._manual_paused and not self._status.triggers and not self._preempted:
+                self._status.preempted = False
+            return False, bool(prev)
+
     def tick(self) -> ArbiterStatus:
         """执行一次完整的 P0 采样与状态机推进。"""
         cfg_pre = self.config.preemption
@@ -333,7 +391,19 @@ class PreemptionArbiter:
         procs = self._process_provider()
         pid_vram = self._vram_provider()
         gpu = self._gpu_stats_provider()
-        triggers = detect_triggers(cfg_pre, procs, pid_vram, game_dirs)
+
+        ext_comfy: list[dict] = []
+        detect_procs = procs
+        if cfg_pre.get("manage_external_comfyui", False):
+            managed_parents = {
+                x.lower() for x in (cfg_pre.get("managed_parent_exes") or ["llama-swap.exe", "llama-swap"])
+            }
+            ext_comfy = find_external_comfyui_procs(procs, pid_vram, managed_parents)
+            if ext_comfy:
+                ext_pids = {int(item["pid"]) for item in ext_comfy}
+                detect_procs = [p for p in procs if p.pid not in ext_pids]
+
+        triggers = detect_triggers(cfg_pre, detect_procs, pid_vram, game_dirs)
         now = self._clock()
 
         fire_preempt = False
@@ -343,6 +413,7 @@ class PreemptionArbiter:
         with self._lock:
             self._status.gpu = gpu
             self._status.triggers = triggers
+            self._status.external_comfyui = ext_comfy
             self._status.scanned_game_count = len(game_dirs)
             self._status.last_check_ts = time.time()
             self._status.manual_paused = self._manual_paused
@@ -357,7 +428,7 @@ class PreemptionArbiter:
                 if not self._preempted:
                     self._preempted = True
                     fire_preempt = True
-                    preempt_reason = f"{triggers[0].kind}:{triggers[0].label}"
+                    preempt_reason = self._status.primary_reason
                 self._status.preempted = True
             else:
                 if self._preempted and self._last_trigger_ts is not None:
@@ -367,11 +438,11 @@ class PreemptionArbiter:
                     if rem <= 0.0:
                         self._preempted = False
                         self._last_trigger_ts = None
-                        self._status.preempted = False
-                        fire_recover = True
+                        self._status.preempted = bool(self._external_hold_reason)
+                        fire_recover = not bool(self._external_hold_reason)
                 else:
                     self._status.cooldown_remaining_s = 0.0
-                    self._status.preempted = False
+                    self._status.preempted = bool(self._external_hold_reason)
             snap = self._status
 
         if fire_preempt and self._on_preempt:

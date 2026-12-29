@@ -137,3 +137,36 @@ class BackendController:
             "lm_studio_ok": lms_ok,
             "killed_fallback_pids": killed,
         }
+
+    async def get_external_comfyui_queue(self, port: int) -> tuple[bool, int, int]:
+        """查询外部 ComfyUI /queue 状态，返回 (reachable, running_count, pending_count)。"""
+        client = self._http or httpx.AsyncClient(timeout=1.5)
+        own = self._http is None
+        try:
+            r = await client.get(f"http://127.0.0.1:{port}/queue", timeout=1.5)
+            if r.status_code == 200:
+                data = r.json() or {}
+                return True, len(data.get("queue_running") or []), len(data.get("queue_pending") or [])
+        except Exception:
+            pass
+        finally:
+            if own:
+                await client.aclose()
+        return False, 0, 0
+
+    async def free_external_comfyui(self, port: int) -> bool:
+        """无损通知外部 ComfyUI 卸载闲置模型缓存并释放显存（保留网页与工作流，绝不杀进程）。"""
+        client = self._http or httpx.AsyncClient(timeout=3.0)
+        own = self._http is None
+        try:
+            r = await client.post(
+                f"http://127.0.0.1:{port}/free",
+                json={"unload_models": True, "free_memory": True},
+                timeout=3.0,
+            )
+            return r.status_code < 400
+        except Exception:
+            return False
+        finally:
+            if own:
+                await client.aclose()
