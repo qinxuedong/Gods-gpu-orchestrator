@@ -156,7 +156,7 @@ def test_managed_only_excluded_exes_checks_ancestor_chain() -> None:
     # 相同 kind + label 会去重，只保留高显存的一条并带有非托管说明
     assert len(trigs) == 1
     assert trigs[0].kind == "unknown_gpu"
-    assert trigs[0].label == "mock-engine.exe"
+    assert trigs[0].label == "外部 mock-engine.exe"
     assert trigs[0].pid in (201, 301)
     assert "非 llama-swap 托管" in trigs[0].detail
 
@@ -184,8 +184,12 @@ def test_managed_only_excluded_cmdline_and_safe_cleanup(monkeypatch, tmp_path: P
     trigs = detect_triggers(cfg_pre, procs, vram, [])
     assert len(trigs) == 1
     assert trigs[0].kind == "unknown_gpu"
+    assert trigs[0].label == "外部 ComfyUI"
     assert trigs[0].pid == 201
     assert "非 llama-swap 托管" in trigs[0].detail
+
+    from gpu_gate.watcher import ArbiterStatus
+    assert ArbiterStatus(preempted=True, triggers=trigs).primary_reason == "外部 ComfyUI"
 
     # 兜底强制清理绝不得误杀外部手动启动的 ComfyUI (PID 201)
     cfg_path = tmp_path / "gpu-gate.yaml"
