@@ -252,6 +252,11 @@ class GateConfig:
 
             for pk, items in deduped.items():
                 presets[pk]["agents"] = {name: weight_map[name] for name in items}
+            # 保留未分配进预设列的已有客户端（位于右侧「本机程序库」），统一回落为默认权重避免越权
+            for existing_key in list((pri.get("agents") or {}).keys()):
+                ek = str(existing_key).strip().lower()
+                if ek and ek not in weight_map:
+                    weight_map[ek] = default_p
             pri["presets"] = presets
             pri["agents"] = weight_map
             self.data["priorities"] = pri

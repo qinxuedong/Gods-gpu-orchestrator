@@ -497,6 +497,22 @@
       border-color: var(--line-gold-strong);
       background: linear-gradient(180deg, rgba(198, 164, 108, 0.14) 0%, rgba(10, 12, 16, 0.9) 100%);
     }
+    .preset-col.library-col {
+      opacity: 0.94;
+      border-style: dashed;
+      border-color: rgba(110, 156, 201, 0.28);
+      background: rgba(7, 10, 15, 0.56);
+    }
+    .preset-col.library-col:hover { border-color: rgba(110, 156, 201, 0.5); }
+    .preset-col.library-col .pcol-hdr { cursor: default; }
+    .preset-col.library-col .pcol-title { color: #a8c7e4; cursor: default; padding-left: 0; margin-left: 0; }
+    .preset-col.library-col .pcol-title:hover { background: transparent; }
+    .preset-col.library-col .pcol-pill { border-color: rgba(110, 156, 201, 0.3); color: #9fc0df; }
+    .preset-col.library-col .agent-chip { grid-template-columns: 11px 24px minmax(0, 1fr) 18px; }
+    .preset-col.library-col .chip-rank { display: none; }
+    .rule-add.lib-add { gap: 6px; padding-top: 6px; }
+    .rule-add.lib-add .inp { flex: 1; min-width: 0; height: 28px; font-size: 12px; padding: 0 8px; }
+    .rule-add.lib-add .btn { height: 28px; padding: 0 10px; font-size: 12px; flex-shrink: 0; }
     .pcol-empty {
       font-size: 12px; color: var(--fg-3); text-align: center;
       padding: 18px 8px; border: 1px dashed rgba(60, 68, 82, 0.7); border-radius: 6px;
@@ -763,14 +779,10 @@
 
         <section class="panel side-card rules-card">
           <div class="sc-hdr">
-            <span>场景预设与客户端优先级</span>
-            <span id="rulesMeta" class="meta">点击列切换 · 上下拖动排序</span>
+            <span>场景预设与本机程序库</span>
+            <span id="rulesMeta" class="meta">左 2 列点击高亮 · 拖入排队 · 点 × 移回程序库</span>
           </div>
           <div id="presetBoard" class="preset-board"></div>
-          <div class="rule-add">
-            <input id="newAgent" class="inp" type="text" placeholder="新增客户端标识 (如 obsidian)，添加后可拖入任意位置" style="flex:1" />
-            <button class="btn gold sm" style="height:32px;padding:0 14px" onclick="addRule()">添加</button>
-          </div>
         </section>
 
         <section class="panel side-card events-card">
@@ -1031,11 +1043,14 @@ function renderChipIcon(id) {
 }
 
 function addRule() {
-  const a = document.getElementById('newAgent').value.trim().toLowerCase();
+  const inp = document.getElementById('newAgent');
+  if (!inp) return;
+  const a = inp.value.trim().toLowerCase();
   if (!a) { toast('请填写客户端标识'); return; }
-  const agents = {}; agents[a] = 80;
-  apiPost('/api/gate/rules', { agents }, `已添加 ${a}（拖动可调序）`);
-  document.getElementById('newAgent').value = '';
+  const agents = {}; agents[a] = 20;
+  inp.value = '';
+  lastPresetSig = '';
+  apiPost('/api/gate/rules', { agents }, `已添加到程序库：${a}（可拖入左侧预设）`);
 }
 
 function clearDropMarks() {
@@ -1048,25 +1063,43 @@ function clearDropMarks() {
 function collectBoardGroups() {
   const groups = {};
   document.querySelectorAll('#presetBoard .preset-col').forEach(col => {
-    groups[col.dataset.preset] = Array.from(col.querySelectorAll('.agent-chip')).map(el => el.dataset.agent);
+    const pk = col.dataset.preset;
+    if (pk === '__library__') return;
+    groups[pk] = Array.from(col.querySelectorAll('.agent-chip')).map(el => el.dataset.agent);
   });
   return groups;
 }
 
+function moveChipToLibrary(btn) {
+  const chip = btn.closest('.agent-chip');
+  const srcCol = btn.closest('.preset-col');
+  const libList = document.querySelector('#presetBoard .preset-col.library-col .pcol-list');
+  if (!chip || !srcCol || !libList) return;
+  const agent = chip.dataset.agent;
+  const libCol = libList.closest('.preset-col');
+  libList.appendChild(chip);
+  refreshColRanks(srcCol);
+  refreshColRanks(libCol);
+  const activeCol = document.querySelector('#presetBoard .preset-col.active');
+  const activePk = activeCol ? activeCol.dataset.preset : null;
+  saveBoardLayout(activePk, `已将 ${agent} 移回本机程序库`);
+}
+
 function refreshColRanks(col) {
+  const isLib = col.dataset.preset === '__library__';
   const chips = Array.from(col.querySelectorAll('.agent-chip'));
   chips.forEach((el, idx) => {
     el.dataset.preset = col.dataset.preset;
-    el.classList.toggle('top-rank', idx < 3);
+    el.classList.toggle('top-rank', !isLib && idx < 3);
     const rk = el.querySelector('.chip-rank');
-    if (rk) rk.textContent = `#${idx + 1}`;
+    if (rk && !isLib) rk.textContent = `#${idx + 1}`;
   });
   const list = col.querySelector('.pcol-list');
   const empty = list && list.querySelector('.pcol-empty');
   if (!chips.length && list && !empty) {
     const tip = document.createElement('div');
     tip.className = 'pcol-empty';
-    tip.textContent = '拖入软件到本列';
+    tip.textContent = isLib ? '暂无待分配程序' : '从右侧拖入软件';
     list.appendChild(tip);
   } else if (chips.length && empty) {
     empty.remove();
@@ -1224,23 +1257,26 @@ async function onListDrop(e) {
   await _finalizeDrop(dragState.el, dragState.agent, srcCol, dstCol);
 }
 
-function renderPresetBoard(pri) {
+function renderPresetBoard(pri, discoveredAgents) {
   const board = document.getElementById('presetBoard');
-  if (!board || dragState || renamingPreset) return;
+  const curInp = document.getElementById('newAgent');
+  if (!board || dragState || renamingPreset || (curInp && document.activeElement === curInp)) return;
   const presets = pri.presets || {};
   const baseAgents = pri.agents || {};
   const activeKey = pri.active_preset || '';
   const defaultP = Number(pri.default_priority ?? 20);
-  // 若预设与活跃状态未变化则跳过 DOM 重建，避免轮询打断悬停与拖拽
-  const sig = JSON.stringify({ a: activeKey, d: defaultP, p: presets, b: baseAgents });
+  const discovered = Array.isArray(discoveredAgents) ? discoveredAgents : [];
+  // 若预设与已识别程序未变化则跳过 DOM 重建，避免轮询打断悬停、拖拽或输入
+  const sig = JSON.stringify({ a: activeKey, d: defaultP, p: presets, b: baseAgents, disc: discovered });
   if (sig === lastPresetSig) return;
   lastPresetSig = sig;
+  const prevInpVal = curInp ? curInp.value : '';
 
-  const presetEntries = Object.entries(presets);
-  const allKeys = new Set(Object.keys(baseAgents));
-  presetEntries.forEach(([, pv]) => Object.keys((pv && pv.agents) || {}).forEach(k => allKeys.add(k)));
+  // 左 2 列为场景预设，其余未分配及本机识别程序统一归入右侧第 3 列「本机程序库」
+  const presetEntries = Object.entries(presets).slice(0, 2);
+  const allKeys = new Set([...Object.keys(baseAgents), ...discovered]);
+  Object.values(presets).forEach(pv => Object.keys((pv && pv.agents) || {}).forEach(k => allKeys.add(k)));
 
-  // 全局去重：每个软件仅归属 1 个预设列（未显式归属的新增软件默认放入当前高亮列）
   const assigned = new Set();
   const grouped = {};
   presetEntries.forEach(([pk, pv]) => {
@@ -1251,16 +1287,13 @@ function renderPresetBoard(pri) {
     list.forEach(([ak]) => assigned.add(ak));
     grouped[pk] = list;
   });
-  const fallbackPk = (activeKey && grouped[activeKey]) ? activeKey : (presetEntries[0] && presetEntries[0][0]);
-  if (fallbackPk) {
-    Array.from(allKeys).filter(ak => !assigned.has(ak)).sort().forEach(ak => {
-      grouped[fallbackPk].push([ak, Number(baseAgents[ak] ?? defaultP)]);
-      assigned.add(ak);
-    });
-  }
+  const libraryList = Array.from(allKeys)
+    .filter(ak => !assigned.has(ak))
+    .sort((a, b) => a.localeCompare(b))
+    .map(ak => [ak, Number(baseAgents[ak] ?? defaultP)]);
 
   const rmEl = document.getElementById('rulesMeta');
-  if (rmEl) rmEl.textContent = `共 ${assigned.size} 项（无重复）· 点击列高亮 · 跨列拖动换组 · 双击标题改名`;
+  if (rmEl) rmEl.textContent = `预设 ${assigned.size} 项 · 程序库 ${libraryList.length} 项 · 点 × 移回程序库`;
 
   const prevScroll = {};
   board.querySelectorAll('.preset-col').forEach(col => {
@@ -1268,21 +1301,23 @@ function renderPresetBoard(pri) {
     if (lst) prevScroll[col.dataset.preset] = lst.scrollTop;
   });
 
-  board.innerHTML = presetEntries.map(([pk, pv]) => {
+  const renderChip = (ak, val, pk, idx, isLib) => `
+    <div class="agent-chip${!isLib && idx < 3 ? ' top-rank' : ''}" draggable="true" data-preset="${pk}" data-agent="${ak}" title="${isLib ? ak + ' · 拖入左侧预设参与排队' : ak + '（权重 ' + val + '）· 可上下调序或点 × 移回程序库'}">
+      <span class="chip-grip">⋮⋮</span>
+      ${renderChipIcon(ak)}
+      <span class="chip-name">${ak}</span>
+      <span class="chip-rank">${isLib ? '' : '#' + (idx + 1)}</span>
+      <button class="chip-del" title="${isLib ? '彻底删除 ' + ak : '移回程序库'}" onclick="${isLib ? `event.stopPropagation();apiDelete('/api/gate/rules/agent/${encodeURIComponent(ak)}','已删除 ${ak}')` : 'event.stopPropagation();moveChipToLibrary(this)'}">✕</button>
+    </div>`;
+
+  const presetColsHtml = presetEntries.map(([pk, pv]) => {
     const isActive = pk === activeKey;
     const label = (pv && pv.label) || pk;
     const safeLabelAttr = label.replace(/"/g, '&quot;').replace(/'/g, "\\'");
     const list = grouped[pk] || [];
     const itemsHtml = list.length
-      ? list.map(([ak, val], idx) => `
-        <div class="agent-chip${idx < 3 ? ' top-rank' : ''}" draggable="true" data-preset="${pk}" data-agent="${ak}" title="${ak}（权重 ${val}）· 可上下调序或跨列拖动">
-          <span class="chip-grip">⋮⋮</span>
-          ${renderChipIcon(ak)}
-          <span class="chip-name">${ak}</span>
-          <span class="chip-rank">#${idx + 1}</span>
-          <button class="chip-del" title="删除 ${ak}" onclick="event.stopPropagation();apiDelete('/api/gate/rules/agent/${encodeURIComponent(ak)}','已删除 ${ak}')">✕</button>
-        </div>`).join('')
-      : '<div class="pcol-empty">拖入软件到本列</div>';
+      ? list.map(([ak, val], idx) => renderChip(ak, val, pk, idx, false)).join('')
+      : '<div class="pcol-empty">从右侧拖入软件</div>';
 
     return `<div class="preset-col${isActive ? ' active' : ''}" data-preset="${pk}">
       <div class="pcol-hdr" title="单击启用此列 · 双击名称重命名" onclick="onColHeaderClick('${pk}','${safeLabelAttr}')">
@@ -1292,6 +1327,27 @@ function renderPresetBoard(pri) {
       <div class="pcol-list">${itemsHtml}</div>
     </div>`;
   }).join('');
+
+  const libItemsHtml = libraryList.length
+    ? libraryList.map(([ak, val], idx) => renderChip(ak, val, '__library__', idx, true)).join('')
+    : '<div class="pcol-empty">暂无待分配程序</div>';
+
+  const libColHtml = `<div class="preset-col library-col" data-preset="__library__">
+      <div class="pcol-hdr" title="本机已识别与未分配的程序，可拖入左侧任意预设">
+        <span class="pcol-title">本机程序库</span>
+        <span class="pcol-pill">${libraryList.length} 项</span>
+      </div>
+      <div class="pcol-list">${libItemsHtml}</div>
+      <div class="rule-add lib-add">
+        <input id="newAgent" class="inp" type="text" placeholder="输入客户端标识" onkeydown="if(event.key==='Enter')addRule()" />
+        <button class="btn gold sm" onclick="addRule()">添加</button>
+      </div>
+    </div>`;
+
+  board.innerHTML = presetColsHtml + libColHtml;
+
+  const newInp = document.getElementById('newAgent');
+  if (newInp && prevInpVal) newInp.value = prevInpVal;
 
   board.querySelectorAll('.preset-col').forEach(col => {
     const lst = col.querySelector('.pcol-list');
@@ -1836,8 +1892,8 @@ async function refreshState() {
     </div>`;
   }).join('');
 
-  // 三列高亮预设板（拖拽中不重绘避免打断操作）
-  renderPresetBoard(data.priorities || {});
+  // 左 2 列预设 + 右 1 列本机程序库（拖拽或输入中不重绘）
+  renderPresetBoard(data.priorities || {}, data.discovered_agents || []);
 
   // P0 触发源与仲裁事件流
   const trigs = arb.triggers || [];
