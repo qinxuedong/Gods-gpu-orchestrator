@@ -140,19 +140,81 @@ class BackendController:
 
     async def get_external_comfyui_queue(self, port: int) -> tuple[bool, int, int]:
         """查询外部 ComfyUI /queue 状态，返回 (reachable, running_count, pending_count)。"""
-        client = self._http or httpx.AsyncClient(timeout=1.5)
+        ok, running, pending = await self.fetch_external_comfyui_queue_items(port)
+        return ok, len(running), len(pending)
+
+    async def fetch_external_comfyui_queue_items(self, port: int) -> tuple[bool, list[dict[str, Any]], list[dict[str, Any]]]:
+        """读取外部 ComfyUI /queue 完整条目，用于让路暂存与自动重提。"""
+        def _parse(raw_list: Any) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for entry in raw_list or []:
+                if not isinstance(entry, (list, tuple)) or len(entry) < 3 or not isinstance(entry[2], dict):
+                    continue
+                extra = entry[3] if len(entry) >= 4 and isinstance(entry[3], dict) else {}
+                out.append(
+                    {
+                        "number": entry[0],
+                        "prompt_id": str(entry[1]),
+                        "prompt": entry[2],
+                        "extra_data": extra,
+                        "client_id": str(extra.get("client_id") or ""),
+                    }
+                )
+            return out
+
+        client = self._http or httpx.AsyncClient(timeout=2.0)
         own = self._http is None
         try:
-            r = await client.get(f"http://127.0.0.1:{port}/queue", timeout=1.5)
+            r = await client.get(f"http://127.0.0.1:{port}/queue", timeout=2.0)
             if r.status_code == 200:
                 data = r.json() or {}
-                return True, len(data.get("queue_running") or []), len(data.get("queue_pending") or [])
+                return True, _parse(data.get("queue_running")), _parse(data.get("queue_pending"))
         except Exception:
             pass
         finally:
             if own:
                 await client.aclose()
-        return False, 0, 0
+        return False, [], []
+
+    async def interrupt_and_clear_external_comfyui(self, port: int, *, clear_pending: bool = True) -> bool:
+        """清空待执行队列、打断当前渲染并释放显存（保留网页与工作流，绝不杀进程）。"""
+        client = self._http or httpx.AsyncClient(timeout=3.0)
+        own = self._http is None
+        try:
+            if clear_pending:
+                r_q = await client.post(f"http://127.0.0.1:{port}/queue", json={"clear": True}, timeout=3.0)
+                if r_q.status_code >= 400:
+                    return False
+            await client.post(f"http://127.0.0.1:{port}/interrupt", timeout=3.0)
+            r_f = await client.post(
+                f"http://127.0.0.1:{port}/free",
+                json={"unload_models": True, "free_memory": True},
+                timeout=3.0,
+            )
+            return r_f.status_code < 400
+        except Exception:
+            return False
+        finally:
+            if own:
+                await client.aclose()
+
+    async def submit_external_comfyui_prompt(self, port: int, item: dict[str, Any]) -> bool:
+        """将暂存的外部 ComfyUI 任务按原工作流与 client_id 重新提交回原端口。"""
+        body: dict[str, Any] = {"prompt": item["prompt"]}
+        if item.get("extra_data"):
+            body["extra_data"] = item["extra_data"]
+        if item.get("client_id"):
+            body["client_id"] = item["client_id"]
+        client = self._http or httpx.AsyncClient(timeout=5.0)
+        own = self._http is None
+        try:
+            r = await client.post(f"http://127.0.0.1:{port}/prompt", json=body, timeout=5.0)
+            return r.status_code < 400
+        except Exception:
+            return False
+        finally:
+            if own:
+                await client.aclose()
 
     async def free_external_comfyui(self, port: int) -> bool:
         """无损通知外部 ComfyUI 卸载闲置模型缓存并释放显存（保留网页与工作流，绝不杀进程）。"""
