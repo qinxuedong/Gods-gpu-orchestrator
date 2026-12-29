@@ -159,3 +159,50 @@ def test_managed_only_excluded_exes_checks_ancestor_chain() -> None:
     assert trigs[0].label == "mock-engine.exe"
     assert trigs[0].pid in (201, 301)
     assert "非 llama-swap 托管" in trigs[0].detail
+
+
+def test_managed_only_excluded_cmdline_and_safe_cleanup(monkeypatch, tmp_path: Path) -> None:
+    import subprocess
+    import gpu_gate.backends as backends_mod
+    from gpu_gate.backends import BackendController
+
+    cfg_pre = {
+        "excluded_exes": ["dwm.exe", "llama-swap.exe"],
+        "excluded_cmdline_substrings": [],
+        "managed_parent_exes": ["llama-swap.exe", "llama-swap"],
+        "managed_only_excluded_cmdline_substrings": [r"comfyui\main.py"],
+        "unknown_vram_threshold_mib": 4000,
+    }
+    procs = [
+        ProcessSnapshot(pid=100, ppid=1, name="llama-swap.exe", exe="", cmdline=""),
+        ProcessSnapshot(pid=101, ppid=100, name="python.exe", exe="", cmdline="python /mock/ComfyUI/main.py --port 10004"),
+        ProcessSnapshot(pid=200, ppid=1, name="cmd.exe", exe="", cmdline=""),
+        ProcessSnapshot(pid=201, ppid=200, name="python.exe", exe="", cmdline="python /mock/ComfyUI/main.py --port 8189"),
+        ProcessSnapshot(pid=202, ppid=200, name="python.exe", exe="", cmdline="python /mock/ComfyUI/main.py --port 8190"),
+    ]
+    vram = {101: 16000.0, 201: 15500.0, 202: 500.0}
+    trigs = detect_triggers(cfg_pre, procs, vram, [])
+    assert len(trigs) == 1
+    assert trigs[0].kind == "unknown_gpu"
+    assert trigs[0].pid == 201
+    assert "非 llama-swap 托管" in trigs[0].detail
+
+    # 兜底强制清理绝不得误杀外部手动启动的 ComfyUI (PID 201)
+    cfg_path = tmp_path / "gpu-gate.yaml"
+    cfg_path.write_text(
+        """
+server: {}
+preemption:
+  managed_parent_exes: ["llama-swap.exe"]
+  managed_cleanup_cmdline_substrings: ["comfyui/main.py"]
+priorities: {}
+""",
+        encoding="utf-8",
+    )
+    killed_cmds: list[list[str]] = []
+    monkeypatch.setattr(backends_mod, "list_processes", lambda: procs)
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: killed_cmds.append(cmd))
+    ctrl = BackendController(GateConfig(cfg_path))
+    killed = ctrl._force_kill_leftover_managed()
+    assert killed == [101]
+    assert len(killed_cmds) == 1 and "101" in killed_cmds[0]
