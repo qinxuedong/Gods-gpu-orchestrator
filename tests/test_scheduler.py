@@ -157,3 +157,49 @@ def test_preset_groups_dedup_cross_move_and_rename(tmp_path: Path) -> None:
     # 双击重命名持久化
     cfg.rename_preset("creative", "视觉生成", persist=True)
     assert GateConfig(cfg.path).priorities["presets"]["creative"]["label"] == "视觉生成"
+
+
+def test_store_skips_llm_payload_and_compacts_history(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "gate.sqlite"
+    store = JobStore(db)
+    # 非 ComfyUI 任务不持久化大 payload
+    store.upsert_job(
+        {
+            "id": "llm-1",
+            "kind": "llm_chat",
+            "agent_id": "lan",
+            "status": "queued",
+            "payload_json": "data:image/png;base64," + "A" * 5000,
+        }
+    )
+    # 未完成 ComfyUI 任务保留 payload，完成后清空
+    store.upsert_job(
+        {
+            "id": "cf-1",
+            "kind": "comfyui_prompt",
+            "agent_id": "comfyui",
+            "status": "queued",
+            "payload_json": '{"prompt":{}}',
+        }
+    )
+    assert len(store.list_pending_comfyui_jobs()) == 1
+    store.upsert_job(
+        {"id": "cf-1", "kind": "comfyui_prompt", "agent_id": "comfyui", "status": "completed"}
+    )
+    assert store.list_pending_comfyui_jobs() == []
+    store.close()
+
+    # 模拟历史脏数据（含大 LLM payload），重新打开应自动清理
+    raw = sqlite3.connect(str(db))
+    raw.execute("UPDATE jobs SET payload_json = ? WHERE id = 'llm-1'", ("X" * 4000,))
+    raw.commit()
+    raw.close()
+
+    reopened = JobStore(db)
+    leftover = reopened._conn.execute(
+        "SELECT id, length(payload_json) FROM jobs ORDER BY id"
+    ).fetchall()
+    assert [(r[0], r[1]) for r in leftover] == [("cf-1", 0), ("llm-1", 0)]
+    reopened.close()
