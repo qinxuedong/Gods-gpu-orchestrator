@@ -160,6 +160,9 @@ def has_ancestor_exe(
         parent = procs_by_pid.get(cur.ppid)
         if parent is None:
             return False
+        # 防止 Windows PID 复用：真实父进程不可能晚于子进程创建
+        if cur.create_time > 0 and parent.create_time > 0 and parent.create_time > cur.create_time:
+            return False
         if parent.name.lower() in ancestor_exes:
             return True
         cur = parent

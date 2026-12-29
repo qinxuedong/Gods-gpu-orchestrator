@@ -301,3 +301,34 @@ priorities: {{}}
         await mock_client.aclose()
 
     asyncio.run(_run())
+
+
+def test_has_ancestor_exe_rejects_pid_reuse() -> None:
+    from gpu_gate.watcher import find_external_comfyui_procs, has_ancestor_exe
+
+    # 模拟 Windows PID 复用：旧启动器 (25328) 的原父 PID 177896 退出后被 llama-swap 的后生子进程复用
+    procs = [
+        ProcessSnapshot(pid=51212, ppid=1, name="llama-swap.exe", exe="", cmdline="", create_time=100.0),
+        ProcessSnapshot(pid=177896, ppid=51212, name="python.exe", exe="", cmdline="", create_time=500.0),
+        ProcessSnapshot(pid=25328, ppid=177896, name="pythonw.exe", exe="", cmdline="", create_time=200.0),
+        ProcessSnapshot(
+            pid=175168,
+            ppid=25328,
+            name="python.exe",
+            exe="",
+            cmdline="python /mock/ComfyUI/main.py --port 8189",
+            create_time=210.0,
+        ),
+    ]
+    by_pid = {p.pid: p for p in procs}
+    assert has_ancestor_exe(175168, by_pid, {"llama-swap.exe"}) is False
+    assert find_external_comfyui_procs(procs, {175168: 9000.0}, {"llama-swap.exe"}) == [
+        {"port": 8189, "pid": 175168, "vram_mib": 9000.0}
+    ]
+    # 正常创建时间序（子晚于父）仍应判定为托管
+    normal = [
+        ProcessSnapshot(pid=10, ppid=1, name="llama-swap.exe", exe="", cmdline="", create_time=100.0),
+        ProcessSnapshot(pid=11, ppid=10, name="powershell.exe", exe="", cmdline="", create_time=101.0),
+        ProcessSnapshot(pid=12, ppid=11, name="mock.exe", exe="", cmdline="", create_time=102.0),
+    ]
+    assert has_ancestor_exe(12, {p.pid: p for p in normal}, {"llama-swap.exe"}) is True
