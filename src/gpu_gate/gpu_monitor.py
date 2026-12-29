@@ -201,12 +201,13 @@ class ProcessSnapshot:
     exe: str
     cmdline: str
     ppid: int = 0
+    create_time: float = 0.0
 
 
 def list_processes() -> list[ProcessSnapshot]:
     """枚举当前系统进程快照（忽略权限受限或瞬时退出的进程）。"""
     out: list[ProcessSnapshot] = []
-    for proc in psutil.process_iter(["pid", "ppid", "name", "exe", "cmdline"]):
+    for proc in psutil.process_iter(["pid", "ppid", "name", "exe", "cmdline", "create_time"]):
         try:
             info = proc.info
             name = (info.get("name") or "").strip()
@@ -220,6 +221,7 @@ def list_processes() -> list[ProcessSnapshot]:
                     exe=exe,
                     cmdline=cmdline,
                     ppid=int(info.get("ppid") or 0),
+                    create_time=float(info.get("create_time") or 0.0),
                 )
             )
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
